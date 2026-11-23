@@ -7,7 +7,7 @@ from typing import Dict, List, Optional, Tuple
 
 import yaml
 
-from dgva_extraction.record import normalise_so_term
+from dgva_extraction.record import is_so_id, normalise_so_term
 
 VALID_TYPES = {'Integer', 'Float', 'Flag', 'Character', 'String'}
 # Characters with a special meaning in INFO and FORMAT values (VCF 4.4, section 1.2: percent encoding). ':' is a
@@ -135,8 +135,12 @@ class SymbolicAllele:
     description: str
     order: int
     svclaim: Optional[str] = None
+    # VC value for a type whose SO ID in the database is missing or not an SO accession (ticket 10, point 6).
+    so_id: Optional[str] = None
 
     def __post_init__(self):
+        if self.so_id is not None and not is_so_id(self.so_id):
+            raise ValueError(f'Symbolic allele table: {self.so_term} has so_id {self.so_id!r}, not an SO accession')
         if self.allele is None:
             return
         if not _ALLELE_ID.fullmatch(self.allele):
@@ -165,7 +169,7 @@ class SymbolicAlleles:
         self._allele_order: Dict[str, int] = {}
         for order, (term, entry) in enumerate(mapping.items()):
             allele = SymbolicAllele(normalise_so_term(term), entry.get('allele'), bool(entry.get('end_is_pos')),
-                                    entry.get('description', ''), order, entry.get('svclaim'))
+                                    entry.get('description', ''), order, entry.get('svclaim'), entry.get('so_id'))
             self._by_term[allele.so_term] = allele
             if allele.allele:
                 self._allele_order.setdefault(allele.allele, order)

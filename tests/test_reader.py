@@ -101,8 +101,14 @@ def test_parent_from_another_study_fails_the_study():
         read([placement_row(1, 'essv1', parent_accession='esv9', parent_in_study=0)])
 
 
+def test_so_id_from_the_allele_table_when_the_database_has_dash():
+    reader, records = read([placement_row(1, 'esv1', so_term='copy-neutral loss of heterozygosity', so_id='-')])
+    assert [record.so_id for record in records] == ['SO:0001786']
+
+
 @pytest.mark.parametrize('overrides, message', [
     ({'so_term': None, 'so_id': None}, 'no SO term'),
+    ({'so_term': 'sequence alteration', 'so_id': '-'}, 'no SO term'),
     ({'assembly_known': 0}, 'GENOME_ASSEMBLY'),
     ({'in_type_table': 0}, 'not in VARIANT_REGION'),
     ({'assertion_method': None}, 'assertion method'),

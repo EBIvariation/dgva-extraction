@@ -55,5 +55,7 @@ complex_substitution: {allele: COMPLEX_SUBSTITUTION, end_is_pos: false, descript
 sequence_alteration: {allele: SEQUENCE_ALTERATION, end_is_pos: false, description: Change of the sequence of the region; the kind of change is not given}
 indel: {allele: INDEL, end_is_pos: false, description: Deletion of the region and insertion of a sequence that is not given}
 delins: {allele: DELINS, end_is_pos: false, description: Deletion of the region and insertion of a sequence that is not given}
-copy_number_neutral_loss_of_heterozygosity: {allele: COPY_NUMBER_NEUTRAL_LOSS_OF_HETEROZYGOSITY, end_is_pos: false, description: Copy-number neutral loss of heterozygosity}
+# DGVa spells it "copy-neutral loss of heterozygosity", and its SO ID in SEQUENCE_ONTOLOGY_CV is "-" (34 calls, 26
+# regions; checks run of 2026-11-20). so_id gives VC the nearest SO term, loss_of_heterozygosity (decided 2026-11-23).
+copy_neutral_loss_of_heterozygosity: {allele: COPY_NEUTRAL_LOSS_OF_HETEROZYGOSITY, end_is_pos: false, so_id: 'SO:0001786', description: Copy-neutral loss of heterozygosity}
 loss_of_heterozygosity: {allele: LOSS_OF_HETEROZYGOSITY, end_is_pos: false, description: Loss of heterozygosity}

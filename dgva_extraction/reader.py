@@ -25,7 +25,7 @@ from typing import Dict, Iterable, Iterator, List, Optional
 
 from dgva_extraction.keys import SymbolicAlleles
 from dgva_extraction.record import Breakend, BreakendSide, ConfidenceInterval, RecordKind, VariantRecord, \
-    normalise_so_term
+    is_so_id, normalise_so_term
 
 
 NO_POSITION_METHODS = frozenset({'Remap failed', 'Submitted without placement on assembly',
@@ -358,7 +358,7 @@ class StudyReader:
         if kind == RecordKind.REGION.value:
             info['REGION_ASSERTION_METHOD'] = row['assertion_method']
         return VariantRecord(
-            accession=accession, kind=kind, so_term=row['so_term'], so_id=row['so_id'],
+            accession=accession, kind=kind, so_term=row['so_term'], so_id=self._so_id(row),
             chromosome=row['chromosome'], start=int(start), end=int(end),
             outer_start=_as_int(row['outer_start_pos']), inner_start=_as_int(row['inner_start_pos']),
             inner_end=_as_int(row['inner_stop_pos']), outer_end=_as_int(row['outer_stop_pos']),
@@ -371,10 +371,17 @@ class StudyReader:
             raise ExtractionError(f'{accession}: assembly {self.assembly} is not in GENOME_ASSEMBLY (W2)')
         if not row['in_type_table']:
             raise ExtractionError(f'{accession}: not in VARIANT_{kind.upper()} (W2)')
-        if not row['so_term'] or not row['so_id']:
+        if not row['so_term'] or not self._so_id(row):
             raise ExtractionError(f'{accession}: type {row["exchange_type"]!r} has no SO term (W2)')
         if kind == RecordKind.REGION.value and not row['assertion_method']:
             raise ExtractionError(f'{accession}: region with no assertion method (W2)')
+
+    def _so_id(self, row):
+        """The type's SO ID: the database's, or the allele table's when the database has none or '-' (point 6)."""
+        if is_so_id(row['so_id']):
+            return row['so_id']
+        allele = self.alleles.for_term(row['so_term']) if row['so_term'] else None
+        return allele.so_id if allele is not None else None
 
     def _confidence_intervals(self, accession, row):
         """CIPOS*/CIEND* first; then CI_START/CI_STOP; else None (the writer derives them from inner/outer)."""
@@ -423,7 +430,7 @@ class StudyReader:
             group = sorted(group, key=lambda row: (row['chromosome'] or '', row['start_pos'] or 0,
                                                    row['call_accession'], row['call_placement_id']))
             first = group[0]
-            if not first['so_term'] or not first['so_id']:
+            if not first['so_term'] or not self._so_id(first):
                 raise ExtractionError(f'{accession}: type {first["exchange_type"]!r} has no SO term (W2)')
             if not first['assertion_method']:
                 raise ExtractionError(f'{accession}: region with no assertion method (W2)')
@@ -436,7 +443,7 @@ class StudyReader:
             self._side(accession, RecordKind.REGION.value, 'positioned_from_calls', None,
                        f'no placement of its own; positioned from {", ".join(calls)}')
             records.append(VariantRecord(
-                accession=accession, kind=RecordKind.REGION, so_term=first['so_term'], so_id=first['so_id'],
+                accession=accession, kind=RecordKind.REGION, so_term=first['so_term'], so_id=self._so_id(first),
                 chromosome=anchor['chromosome'], start=int(anchor['start_pos']),
                 end=int(anchor['stop_pos'] if anchor['stop_pos'] is not None else anchor['start_pos']),
                 placement_method=anchor['placement_method'], info={'REGION_ASSERTION_METHOD': first['assertion_method']},

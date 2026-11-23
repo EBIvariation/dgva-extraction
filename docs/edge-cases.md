@@ -55,7 +55,7 @@ Decided in ticket 10 on 2026-11-20. Each is valid VCF 4.4; the exact type stays 
 | `complex chromosomal rearrangement`, `complex substitution`, `complex structural alteration` | `<COMPLEX_CHROMOSOMAL_REARRANGEMENT>`, `<COMPLEX_SUBSTITUTION>`, `<COMPLEX_STRUCTURAL_ALTERATION>`, defined in the file | `estd236`: 7 regions; others not counted | Nothing, unless a sequence is submitted (then written from it) |
 | `sequence alteration` | `<SEQUENCE_ALTERATION>`, defined in the file | `estd1`: 25,193 calls | Nothing, unless a sequence is submitted |
 | `indel`, `delins` without a sequence | `<INDEL>`, `<DELINS>`, defined in the file | not counted | The sequence, where DGVa has one (sprint 4) |
-| `copy-neutral loss of heterozygosity`, `loss of heterozygosity` | `<COPY_NUMBER_NEUTRAL_LOSS_OF_HETEROZYGOSITY>`, `<LOSS_OF_HETEROZYGOSITY>`, defined in the file | not counted | Nothing |
+| `copy-neutral loss of heterozygosity`, `loss of heterozygosity` | `<COPY_NEUTRAL_LOSS_OF_HETEROZYGOSITY>`, `<LOSS_OF_HETEROZYGOSITY>`, defined in the file. Copy-neutral LOH has the SO ID `-` in the database, so its `VC` is `SO:0001786` (`loss_of_heterozygosity`) from the allele table (`vcf-representation.md`, point 6). | Copy-neutral LOH: 34 calls, 26 regions (2026-11-20) | `VC` names loss of heterozygosity without the copy-neutral detail; the allele keeps it |
 
 Their names follow the SO term (ticket 10, decided 2026-11-20).
 
@@ -121,9 +121,10 @@ pseudo-sample in the metadata (open, ticket 14). Pseudo-samples need `collection
 Not read today, so every call of a study and assembly goes to one calls analysis. Decided (ticket 10, point 5):
 - experiments with an identical description (type, method type, analysis type, detection method, platforms) are
   merged; each merged description has an ID and is described once in the metadata;
-- one calls analysis per discovery (or genotyping) description and submitted assembly: 363 instead of 206 before
-  the multi-assembly studies; 51 studies split, the largest `nstd37` (30);
-- `VALIDATION_RESULT=<description ID>:<result>` for the 2,992,979 validation results.
+- one calls analysis per discovery (or genotyping) description and submitted assembly: 384 instead of 225 (one per
+  study-assembly today), counted off-hours on 2026-11-20; 57 studies split, the largest `nstd37` (32);
+- `VALIDATION_RESULT=<description ID>:<result>` for the 2,992,979 validation results. 730,293 calls have more than
+  one result; 387,617 of them from several descriptions, and 109,238 with mixed results.
 
 Needs `VARIANT_CALL_EXPERIMENT` (one experiment per call), `VARIANT_CALL_VALIDATION`, and the experiment tables.
 

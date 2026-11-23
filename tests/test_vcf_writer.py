@@ -202,7 +202,7 @@ def test_imprecise_sequence_is_refused(builder):
     ('sequence_alteration', '<SEQUENCE_ALTERATION>', '40', '.'),
     ('delins', '<DELINS>', '40', '.'),
     ('indel', '<INDEL>', '40', '.'),
-    ('copy_number_neutral_loss_of_heterozygosity', '<COPY_NUMBER_NEUTRAL_LOSS_OF_HETEROZYGOSITY>', '40', '.'),
+    ('copy-neutral loss of heterozygosity', '<COPY_NEUTRAL_LOSS_OF_HETEROZYGOSITY>', '40', '.'),
     ('loss_of_heterozygosity', '<LOSS_OF_HETEROZYGOSITY>', '40', '.'),
 ])
 def test_symbolic_allele_and_end_per_type(builder, so_term, allele, end, svlen):
@@ -229,6 +229,12 @@ def test_type_with_no_symbolic_allele_is_refused(genome):
 def test_allele_the_file_defines_must_be_a_valid_id(allele):
     with pytest.raises(ValueError):
         SymbolicAlleles.load(f'some_type: {{allele: "{allele}", end_is_pos: false, description: x}}')
+
+
+def test_allele_table_so_id_must_be_an_so_accession():
+    with pytest.raises(ValueError, match='not an SO accession'):
+        SymbolicAlleles.load("cnloh: {allele: CNLOH, so_id: '-'}")
+    assert SymbolicAlleles.load("cnloh: {allele: CNLOH, so_id: 'SO:0001786'}").for_term('cnloh').so_id == 'SO:0001786'
 
 
 def test_type_with_a_sequence_is_written_from_it_whatever_its_allele(builder):

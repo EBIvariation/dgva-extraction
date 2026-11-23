@@ -2,7 +2,7 @@
 
 **Status: agreed with the developer (2026-11-19 and 2026-11-20), waiting for the review by a second developer.** The
 writer implements these rules and they pass vcf-validator and eva-sub-cli validation. Point 6 (the SO terms in use)
-waits for the off-hours `dgva-extraction checks` run. Changing a rule after the studies are submitted means
+was checked by the off-hours `dgva-extraction checks` run (2026-11-20) and closed on 2026-11-23. Changing a rule after the studies are submitted means
 resubmitting them.
 
 The keys themselves are in [`dgva_extraction/etc/vcf_keys.yaml`](../dgva_extraction/etc/vcf_keys.yaml), and the
@@ -237,7 +237,7 @@ depend on the decisions below.
 
 These came out of checking the writer's output with vcf-validator, or have no answer in the gap table. Points 1–3 were
 decided on 2026-11-20 and are implemented, as are points 4 and 5 and the allele names of point 3, decided the same
-day. Point 6 is open.
+day. Point 6 was checked on 2026-11-20 and decided on 2026-11-23.
 
 1. **VCF version: 4.4 (decided).** 4.4 reserves the SV keys the gap table uses (`RUC`, `RUS`, `SVCLAIM`, `CNV:TR`).
    Its rules, which vcf-validator enforces and the writer follows:
@@ -273,7 +273,7 @@ day. Point 6 is open.
    | complex substitution | `<COMPLEX_SUBSTITUTION>` |
    | sequence alteration (`estd1`: 25,193 calls) | `<SEQUENCE_ALTERATION>` |
    | `indel`, `delins` without a sequence | `<INDEL>`, `<DELINS>` |
-   | copy-number neutral loss of heterozygosity | `<COPY_NUMBER_NEUTRAL_LOSS_OF_HETEROZYGOSITY>` |
+   | copy-neutral loss of heterozygosity (`VC=SO:0001786`: point 6) | `<COPY_NEUTRAL_LOSS_OF_HETEROZYGOSITY>` |
    | loss of heterozygosity | `<LOSS_OF_HETEROZYGOSITY>` |
 
    Translocations given as two placements are written in breakend notation (point 4); `<TRA>` stays for the others,
@@ -409,8 +409,11 @@ day. Point 6 is open.
    karyotyping, SNP array, MLPA, FISH and PCR), and 47 studies different discovery methods. The analysis type alone
    hides this ("Manual observation" covers PCR, FISH and karyotyping); the method type shows it. Each call has exactly
    one discovery experiment (`VARIANT_CALL_EXPERIMENT` has one row per call: 37,536,419), but can have several
-   validation results (2,992,979 results for 2,138,880 calls). Whether one call was validated by several different
-   methods needs a scan of `VARIANT_CALL_VALIDATION` (outside busy hours); it doesn't change the decision below.
+   validation results (2,992,979 results for 2,138,880 calls). The off-hours scan of `VARIANT_CALL_VALIDATION` (2026-11-20,
+   `dgva-extraction checks --step validations`) found 730,293 calls with more than one result (1,611,740 results).
+   387,617 of them were validated by more than one validation description, and 109,238 have mixed results (for
+   example `Pass` and `Fail`), 53,660 of those within one description. So a single verdict per call would lose
+   information, which supports one `VALIDATION_RESULT` value per result.
 
    **Decision (2026-11-20): records reference merged experiment descriptions.**
    - The experiments of a study are merged when their whole description is identical: experiment type, method type,
@@ -437,8 +440,20 @@ day. Point 6 is open.
    155 studies keep a single calls analysis. The large splits come from platforms: `nstd37`'s 33 experiments have 2
    method types, 2 analysis types and 4 detection methods, but 28 platforms (clinical laboratories' arrays). Not
    counted: the 14 studies submitted on several assemblies, where a description's calls can be on several assemblies
-   (`nstd102`: 7 descriptions on 3 assemblies give 12 calls analyses, some with a single call). The exact count over
-   all studies is `dgva-extraction checks --step calls_per_experiment` (`calls_analyses.tsv`), run outside busy hours. The regions analyses don't change: regions have no experiment.
+   (`nstd102`: 7 descriptions on 3 assemblies give 12 calls analyses, some with a single call). 
+   **Exact count (off-hours run, 2026-11-20, `calls_analyses.tsv`): 384 calls analyses** over the 225
+   study-assemblies with calls (one each today), with the 14 multi-assembly studies included. 57 studies have more than
+   one; the largest are `nstd37` (32), `estd59` (27), `estd188` (14), `nstd102` (12) and `estd118` (6). Every call's
+   experiment is a discovery or genotyping experiment. The regions analyses don't change: regions have no experiment.
 
-6. **The SO terms in use.** `symbolic_alleles.yaml` is keyed by the Exchange types of the XSD.
-   `dgva-extraction check-types` compares it with `SEQUENCE_ONTOLOGY_CV` once the `SELECT`-only account exists.
+6. **The SO terms in use (checked 2026-11-20; decided 2026-11-23).** `symbolic_alleles.yaml` is keyed by the
+   SO term. The off-hours `dgva-extraction checks` run (`check_types.tsv`) found 38 region and call types in use, of
+   80 in the vocabularies. 37 have an SO ID and an entry in the table. The exception:
+   - **`copy-neutral loss of heterozygosity`** (34 calls, 26 regions). Its term is spelled that way in the database,
+     not `copy-number neutral...` as the table had it, and **its SO ID in `SEQUENCE_ONTOLOGY_CV` is the string `-`**.
+     The table entry is now keyed by the database's spelling, with the allele
+     `<COPY_NEUTRAL_LOSS_OF_HETEROZYGOSITY>` (renamed from `<COPY_NUMBER_NEUTRAL_LOSS_OF_HETEROZYGOSITY>` to follow
+     the term). **Decision (2026-11-23): `VC=SO:0001786`**, the nearest SO term
+     (`loss_of_heterozygosity`); the allele keeps the copy-neutral detail. The table entry's `so_id` gives it. The
+     reader uses the database's SO ID when it is an SO accession, then the table's `so_id`, and otherwise fails the
+     study (W2): `-` counts as no SO ID. `check-types` reports both cases.

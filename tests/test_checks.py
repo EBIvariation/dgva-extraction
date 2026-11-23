@@ -73,7 +73,9 @@ def test_checks_command_runs_every_step_and_reports_a_failed_one(tmp_path, monke
         'so_terms': [{'region_or_call': 'call', 'exchange_type': 'deletion', 'so_term': 'deletion',
                       'so_id': 'SO:0000159', 'variants': 3},
                      {'region_or_call': 'call', 'exchange_type': 'made up', 'so_term': 'made_up', 'so_id': None,
-                      'variants': 1}],
+                      'variants': 1},
+                     {'region_or_call': 'call', 'exchange_type': 'copy-neutral loss of heterozygosity',
+                      'so_term': 'copy-neutral loss of heterozygosity', 'so_id': '-', 'variants': 2}],
         'check_experiment_descriptions': EXPERIMENTS,
         'check_calls_per_experiment': [{'study_accession': 'nstd1', 'assembly_accession': 'GCA_1',
                                         'experiment_id': 10, 'calls': 3, 'placements': 3}],
@@ -86,6 +88,9 @@ def test_checks_command_runs_every_step_and_reports_a_failed_one(tmp_path, monke
         assert f'## {step}' in summary
     assert '**differs from** sprint 2' in summary
     assert "call 'made up' (made_up, 1 variants)" in summary
+    # DGVa's SO ID is '-': the allele table gives one.
+    assert "(W2, the study fails): call 'made up'." in summary
+    assert "allele table: call 'copy-neutral loss of heterozygosity' (- → SO:0001786)." in summary
     assert '## validations' in summary and '**Failed:** KeyError' in summary
     assert {path.name for path in output.iterdir()} >= {
         'study_assembly_list.tsv', 'check_types.tsv', 'experiment_descriptions.tsv', 'calls_per_experiment.tsv',

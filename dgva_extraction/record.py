@@ -51,6 +51,11 @@ class Breakend:
         return self.mate_chromosome is None
 
 
+def is_so_id(value):
+    """True for an SO accession such as 'SO:0001019'. DGVa stores '-' for some types that have no SO term."""
+    return bool(value) and re.fullmatch(r'SO:\d{7}', value) is not None
+
+
 def normalise_so_term(term):
     """'copy number gain', 'copy_number_gain' and 'Copy-Number Gain' all become 'copy_number_gain'."""
     return re.sub(r'[\s\-]+', '_', term.strip().lower()) if term else term

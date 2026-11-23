@@ -16,6 +16,7 @@ from dgva_extraction import __version__, checks
 from dgva_extraction.config import database_config, load_config
 from dgva_extraction.database import DgvaDatabase
 from dgva_extraction.keys import SymbolicAlleles
+from dgva_extraction.record import is_so_id
 from dgva_extraction.reader import StudyReader, placement_class, study_side_list, write_side_list
 from dgva_extraction.reference import FastaReference, Genome
 from dgva_extraction.vcf_writer import StudyVcfWriter, VcfLineBuilder
@@ -194,10 +195,16 @@ def _check_types(database, args, context):
     used = [row for row in rows if row['variants']]
     missing = [f'{row["region_or_call"]} {row["exchange_type"]!r} ({row["so_term"]}, {row["variants"]} variants)'
                for row in used if row['allele'] == 'NOT IN TABLE']
-    no_so = [f'{row["region_or_call"]} {row["exchange_type"]!r}' for row in used if not row['so_id']]
+    no_so = [f'{row["region_or_call"]} {row["exchange_type"]!r}' for row in used
+             if not is_so_id(row['so_id']) and not getattr(alleles.for_term(row['so_term'] or ''), 'so_id', None)]
+    fallback = [f'{row["region_or_call"]} {row["exchange_type"]!r} ({row["so_id"] or "none"} → '
+                f'{alleles.for_term(row["so_term"]).so_id})' for row in used
+                if not is_so_id(row['so_id']) and getattr(alleles.for_term(row['so_term'] or ''), 'so_id', None)]
     return [f'- {len(used)} region and call types in use, of {len(rows)} in the vocabularies.',
             f'- **In use but not in `etc/symbolic_alleles.yaml` (the study fails):** {"; ".join(missing) or "none"}.',
-            f'- In use with no SO ID (W2, the study fails): {"; ".join(no_so) or "none"}.']
+            f'- In use with no SO ID, or `-`, and none in the allele table (W2, the study fails): '
+            f'{"; ".join(no_so) or "none"}.',
+            f'- SO ID taken from the allele table: {"; ".join(fallback) or "none"}.']
 
 
 def _check_experiments(database, args, context):
