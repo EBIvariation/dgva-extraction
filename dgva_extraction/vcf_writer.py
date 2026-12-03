@@ -361,6 +361,7 @@ class StudyVcfWriter:
         self._current: Optional[str] = None
         self._handle = None
         self._buffer: List[Tuple[tuple, str]] = []
+        self._last_input: Optional[Tuple[str, int]] = None  # (database chromosome name, start) of the last record
         self._used_alleles = set()
         self._used_info = set()
         self._used_format = set()
@@ -373,7 +374,7 @@ class StudyVcfWriter:
         except RecordError as error:
             self.statistics.add_refused(record, error)
             return None
-        self._add(line)
+        self._add(line, record)
         self.statistics.add_written(record, line)
         if line.symbolic_allele:
             self._used_alleles.add(line.symbolic_allele)
@@ -386,18 +387,23 @@ class StudyVcfWriter:
         """Record a refusal decided outside the writer (for example by the reader)."""
         self.statistics.add_refused(record, RecordError(reason, message))
 
-    def _add(self, line: VcfLine):
+    def _add(self, line: VcfLine, record: VariantRecord):
+        """Records come in database order: by chromosome name, then start. A line's POS is the start, or the base
+        before it for a padded allele, so lines stay buffered until no later record can be written before them."""
         name = line.contig.vcf_name
         if name != self._current:
             self._switch_contig(line.contig)
+        if (self._last_input is not None and self._last_input[0] == record.chromosome
+                and record.start < self._last_input[1]):
+            raise OrderError(f'{line.id} at {record.chromosome}:{record.start} arrived after a record starting at '
+                             f'{self._last_input[1]}')
+        self._last_input = (record.chromosome, record.start)
         part = self._parts[name]
         key = line.sort_key()
         if part.last_key is not None and key <= part.last_key:
             raise OrderError(f'{line.id} at {name}:{line.pos} arrived after a record that sorts after it')
-        if self._buffer and self._buffer[0][0][0] != line.pos:
-            if line.pos < self._buffer[0][0][0]:
-                raise OrderError(f'{line.id} at {name}:{line.pos} arrived after position {self._buffer[0][0][0]}')
-            self._flush()
+        # Any later record starts at or after this one, so its line is at record.start - 1 or after.
+        self._flush(before=record.start - 1)
         self._buffer.append((key, line.text()))
 
     def _switch_contig(self, contig: Contig):
@@ -412,17 +418,22 @@ class StudyVcfWriter:
         self._handle = open(self._parts[name].path, 'a')
         self._current = name
 
-    def _flush(self):
+    def _flush(self, before=None):
+        """Write the buffered lines, or only those at a POS below `before`."""
         if not self._buffer:
             return
         self._buffer.sort()
         part = self._parts[self._current]
+        kept = []
         for key, text in self._buffer:
+            if before is not None and key[0] >= before:
+                kept.append((key, text))
+                continue
             if part.last_key is not None and key <= part.last_key:
                 raise OrderError(f'Duplicate or out-of-order record {key[1]} at {self._current}:{key[0]}')
             self._handle.write(text + '\n')
             part.last_key = key
-        self._buffer = []
+        self._buffer = kept
 
     def header_lines(self):
         lines = [f'##fileformat={VCF_VERSION}', f'##source={self.source}']

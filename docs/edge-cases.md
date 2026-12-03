@@ -53,7 +53,8 @@ Decided in ticket 10 on 2026-11-20. Each is valid VCF 4.4; the exact type stays 
 | Inversions and CNVs given as two single-base breakpoints on one chromosome | One record from the first breakpoint to the second; the second placement is on the side list (`merged_breakpoint`) | 140 variants in `nstd133` | Nothing, if the breakpoints are the variant's ends, as assumed |
 | Complex chromosomal rearrangements given as one placement per breakpoint | One single breakend per breakpoint (`T.` or `.T` from `From`/`To` and the strand), linked by `EVENT`, `EVENTTYPE=COMPLEX` (declared in a `##EVENTTYPE` line). Which breakpoints are joined is not given. | 245 variants in `nstd133`, 2 to 114 breakpoints each | The pairing of the breakpoints; none is known |
 | `complex chromosomal rearrangement`, `complex substitution`, `complex structural alteration` | `<COMPLEX_CHROMOSOMAL_REARRANGEMENT>`, `<COMPLEX_SUBSTITUTION>`, `<COMPLEX_STRUCTURAL_ALTERATION>`, defined in the file | `estd236`: 7 regions; others not counted | Nothing, unless a sequence is submitted (then written from it) |
-| `sequence alteration` | `<SEQUENCE_ALTERATION>`, defined in the file | `estd1`: 25,193 calls | Nothing, unless a sequence is submitted |
+| `sequence alteration` | `<SEQUENCE_ALTERATION>`, defined in the file | `estd3`: 29 calls, 29 regions (an earlier count of 25,193 `estd1` calls was wrong: those are copy number gains and losses) | Nothing, unless a sequence is submitted |
+| Insertions placed on a range (stop after start) | `POS` = start − 1 and `END` = `POS`: the stop is dropped, with no side-list entry | `nstd35` on NCBI36: 128 of 191 insertions, stop 2 to 36 bases after start (found 2026-11-24 against dbVar, which writes `END` = stop). None of its 8,820 on NCBI35. Not counted elsewhere | Decide how to write the range (ticket 10): for example `END` = stop, or `CIPOS` over the range. Count the cases off-hours |
 | `indel`, `delins` without a sequence | `<INDEL>`, `<DELINS>`, defined in the file | not counted | The sequence, where DGVa has one (sprint 4) |
 | `copy-neutral loss of heterozygosity`, `loss of heterozygosity` | `<COPY_NEUTRAL_LOSS_OF_HETEROZYGOSITY>`, `<LOSS_OF_HETEROZYGOSITY>`, defined in the file. Copy-neutral LOH has the SO ID `-` in the database, so its `VC` is `SO:0001786` (`loss_of_heterozygosity`) from the allele table (`vcf-representation.md`, point 6). | Copy-neutral LOH: 34 calls, 26 regions (2026-11-20) | `VC` names loss of heterozygosity without the copy-neutral detail; the allele keeps it |
 
@@ -64,7 +65,60 @@ Their names follow the SO term (ticket 10, decided 2026-11-20).
 None known. The variants with several submitted placements on one assembly (71,548 in 10 studies), found on
 2026-11-20, were written as several records with the same ID, each a whole variant. Since ticket 10's point 4 they
 are written as breakend pairs, single breakends, one spanning record, or records linked by `EVENT`; the remaining
-approximations are in section 1b. Not yet run on the database: see section 5.
+approximations are in section 1b. Checked on the database on 2026-11-23 (`nstd106`, `nstd107`, `nstd133`): every
+breakend dbVar writes with a known orientation matches ours (section 5). A whole-file comparison with dbVar,
+matched on the accession (`estd208` on GRCh37 and NCBI36, `estd3` and `nstd35` on NCBI36, `estd1` and `nstd35` on
+NCBI35, calls and regions), found the same chromosome, END and ALT for every record in both files, except the
+`nstd35` insertions placed on a range (section 1b). POS is one lower in ours by design: symbolic alleles carry a
+padding base (POS = start − 1), where dbVar writes POS = start; a variant starting at position 1 is at POS 1 in both.
+dbVar's VCFs leave out `complex substitution` and `sequence alteration` (249 `estd3` records and 62 `nstd35`
+records that ours has). dbVar fills `SVLEN` of insertions from `VARIANT_ATTRIBUTE.insertion_length` (section 4c),
+where ours writes `.`.
+
+## 1d. Written, but the VCF fails vcf_validator (found 2026-11-23, ticket 13)
+
+vcf_validator 0.10.2 reports duplicated breakends as an **error** (duplicated symbolic alleles are only a warning), so
+these files would not pass EVA validation as they are. eva-sub-cli (2026-11-25) counts them as critical errors, and
+`estd236`, `nstd106` and `nstd133` fail validation on them alone (section 1f).
+
+| Case | Studies | Fix |
+|---|---|---|
+| One rearrangement found in several samples: identical breakend records for different calls (one per sample) | `estd236` calls: 11 pairs (samples 1001/1002, 1959/1960, 256/286); `nstd133` calls: 1 pair (DGAP283/ROC6) | The per-sample VCFs agreed under ticket 10 (sprint 4) put each call in its own sample's file |
+| The same translocation submitted twice in one sample, once from each side | `nstd106` calls: `nssv4024443` and `nssv4025978` (sample KWS2, region `nsv1158485`, t(5;18)) | None in the writer: a DGVa data duplicate. Decide whether to write one, or report it |
+| Two single breakends on either side of one break (`T.` at p, `.C` at p + 1, complex rearrangements) | `nstd133` regions: 79 pairs | None needed in the VCF, which is valid VCF 4.4: vcf_validator strips the base from both and compares `.` at p + 1 with `.` at p + 1. A vcf-validator fix |
+
+## 1e. Written and valid, but not submittable through eva-sub-cli as it is (found 2026-11-24, ticket 13)
+
+eva-sub-cli runs vcf_assembly_checker with `--require-genbank` and checks that the FASTA's sequences are INSDC
+sequences. Seven submitted assemblies have **no GenBank counterpart**: every sequence in their assembly report has
+GenBank accession `na`, and the report names no `GCA_` assembly.
+
+| Assemblies | Study-assemblies | Studies | Submitted variants |
+|---|---|---|---|
+| NCBI34, NCBI35, NCBI36 (`GCF_000001405.10`–`.12`), MGSCv34, MGSCv36 (`GCF_000001635.13`, `.15`), Btau_4.0 (`GCF_000003205.2`), P_pygmaeus_2.0.2 (`GCF_000001545.3`) | 104 of 225 | 101 (90 with no other submitted assembly) | 11,180,454 of 44,156,767 |
+
+With `--require-genbank`, the assembly check of `estd1` (NCBI35), `estd3` (NCBI36) and `nstd60` (Btau_4.0) checks 0
+of their records; without it, every REF matches. Two more study-assemblies are on assemblies with no accession at all
+(`Sscrofa3`, `Sorbi1`; 64,689 variants). Elsewhere, single sequences without a GenBank accession (usually the RefSeq
+mitochondrion) are in 12 assembly reports, and 201 of MGSCv37's 506 sequences; not checked whether any is used.
+
+Needs a migration decision (plan, decision D3 and roadmap item 23 "Non-GCA sequences"): submit these studies on
+DGVa's remapped placements, accept non-INSDC sequences (sequence collections), or load them without eva-sub-cli's
+INSDC checks.
+
+## 1f. eva-sub-cli on the sample studies (2026-11-25, ticket 13)
+
+eva-sub-cli (commit 2cd9731, native, no telemetry) was run on the GRCh37 and non-human sample VCFs, using the stub
+metadata of section 4b: two analyses (calls, regions) and one pseudo-sample. The metadata checks, sample concordance
+and assembly check (100% of records match) pass everywhere. Validation fails only on the duplicated breakends of
+section 1d. Not run on NCBI35/36: see section 1e.
+
+| Finding | Studies | Effect | Action |
+|---|---|---|---|
+| The metadata names `GCA_000001405.1` (GRCh37), but the INSDC check finds the FASTA compatible only with `GCA_000001405.6` | All GRCh37 | Warning (❗), doesn't fail validation | The FASTA is identical to `GCA_000001405.1` (92 sequences, all INSDC). Probably what the contig-alias service has loaded. Not checked further; ask the EVA team |
+| "Reference and alternate alleles do not share the first nucleotide" on single breakends written as `.C` | `nstd133` regions: 820 | Non-critical warning | None: valid VCF 4.4 (a single breakend at the start of a break has the base after the `.`) |
+| Duplicated `<DEL>` at the same position, from different samples' calls | `nstd106` calls: 11,000 (looks like the validator's cap) | Non-critical warning | The per-sample VCFs of ticket 10 (sprint 4) separate them |
+| The INSDC check looks up each FASTA sequence one at a time (refget, then contig-alias), with no request timeout | Glycine (1,189 sequences) and Chlorocebus (2,004): still running after 50 min, stopped by our 3,000 s limit; `nstd37`: a connection timeout after 13 of 92 sequences (the report warns that results may be incomplete) | A full-assembly FASTA is slow, or never finishes | Submit a FASTA cut down to the sequences the VCFs use (`samtools faidx -r`): `estd237` (15 sequences) and `nstd114` (29) then pass in 59 s and 118 s, metadata assembly compatible. Report the missing timeout to eva-sub-cli |
 
 ## 2. Study fails in the reader (guards; none seen in the data)
 
@@ -84,7 +138,7 @@ approximations are in section 1b. Not yet run on the database: see section 5.
 | `no_start` | W3: submitted placement with no start | `estd236`: `esv4011099`, which has another placement that is written | Nothing: the DGVa JSON lists it (sprint 4) |
 | `no_chromosome` | W3: a start but no chromosome or contig name | `estd240`: both variants | Find the chromosome, for example in the Exchange XML. Until then the study has an empty VCF. |
 | `no_end` | No stop, outer stop or inner stop, on a type that isn't an insertion | not counted | Look at the cases |
-| `duplicate_placement` | Identical placements of one accession, written once | `estd208`: 169 variants × 5 placements | Find which assembly they are on (ticket 13, not done) |
+| `duplicate_placement` | Identical placements of one accession, written once | `estd208`: 169 variants × 5 placements: 161 on NCBI36 (805 placements), 8 on GRCh37 (40). Checked 2026-11-23: NCBI36 161 written, 644 listed; GRCh37 8 written, 32 listed; both match dbVar | Nothing: listed so that the dropped copies are visible |
 | `positioned_from_calls` | A translocation region with no placement of its own, positioned from its first supporting call. It is listed so that the derived position is visible. | `nstd83`: 10 regions | Written as `<TRA>` (section 1b); `BND` will need both calls' positions |
 | `merged_breakpoint` | The second breakpoint of an inversion or CNV given as two single-base placements on one chromosome: written as the end of the record of the first | 140 variants in `nstd133` | Nothing: listed so that the merge is visible |
 | (study side list) `withdrawn`, `remapped_only`, `no_position_only`, `no_placement` | Variants in no VCF | 101,575 withdrawn; 976 remapped-only (`nstd35`); 751 with no position only; 112 with no placement (`estd180`, `nstd83`) | Nothing: the DGVa JSON lists them (sprint 4). The remapped placements go to the remappings file (D3). |
@@ -139,7 +193,7 @@ the GVF"), so a VCF without them loses data that the GVF has. None has a key in 
 | Submitter variant ID | `VARIANT_STUDY.SUBMITTER_VARIANT_ID` | `Alias`, `submitter_variant_*_id` | `NAME` |
 | Description | `VARIANT_DESCRIPTION` | `variant_*_description` | `DESC` |
 | Event ID | `VARIANT_EVENT` | `event_id` | |
-| Variant attributes: log2 value, support count, loss of heterozygosity, insertion length | `VARIANT_ATTRIBUTE` | same names | `LOG2VAL`, `SUPPNUM`, `LOH` |
+| Variant attributes: log2 value, support count, loss of heterozygosity, insertion length (the insertion's `SVLEN`, as dbVar writes it: `nstd35`) | `VARIANT_ATTRIBUTE` | same names | `LOG2VAL`, `SUPPNUM`, `LOH` |
 | Clinical significance, mode of inheritance, origin | `VARIANT_CALL_CLIN_SIGNIF`, `_MODE_OF_INHERIT`, `_ORIGIN` | `clinical_significance`, `mode_of_inheritance`, `var_origin` | `CLINSIG`, `MOI`, `ORIGIN` |
 | Phenotype links and descriptions | `VARIANT_CALL_PHENOTYPE`, `VARIANT_CALL_PHENO_DESCRIPTION` | `phenotype_link`, `phenotype_description` | `PHENOLINK`, `PHENODESC` |
 | External links | `VARIANT_CALL_EXT_LINK` → `EXTERNAL_LINK` | `Dbxref` | `DBXREF` |
@@ -158,10 +212,10 @@ the metadata work (plan step 4).
 
 | Assumption | Risk if wrong | How to check |
 |---|---|---|
-| The multi-placement plan (ticket 10, point 4) on real data: `multi_placement_variants.sql`, the breakend pairs and the merged breakpoints | A wrong orientation or pairing, or a study failing on a case not foreseen | Extract `nstd106`, `nstd133` and `nstd107` and compare their breakends with dbVar's VCFs (they matched the strand rule exactly) |
-| An insertion's sequence goes before `start` (`POS` = start − 1), as convertGVFtoVCF assumes | Insertions off by one | Compare with the Exchange XML or dbVar for a few insertions |
-| The database sorts chromosome names like Python does (binary collation) | The translocation regions merged into the stream arrive out of order, and the writer stops (`OrderError`). Nothing is written wrong. | A run on a study with translocation regions on several chromosomes |
-| The reader's ordering keeps memory flat on large studies | Out-of-memory error, or slow runs | `estd214`: run time and peak memory (ticket 13.6). Note the unexplained 552 s run of `estd236`. |
+| An insertion's sequence goes before `start` (`POS` = start − 1), as convertGVFtoVCF assumes | Insertions off by one | Compare with the Exchange XML for a few insertions. dbVar doesn't settle it: it writes POS = start for every symbolic allele (`nstd35`, 2026-11-24) |
+| The database sorts chromosome names like Python does (binary collation) | The translocation regions merged into the stream arrive out of order, and the writer stops (`OrderError`). Nothing is written wrong. | Passed on `nstd83` (translocation regions on 4 chromosomes, 2026-11-23); check again on a study with contig names |
+| The reader's ordering keeps memory flat on large studies | Out-of-memory error, or slow runs | `estd214`: run time and peak memory (ticket 13.6). Peak memory was 42–72 MB on the 2026-11-23 runs (up to 89,618 placements). Some runs are slow for no visible reason: `estd236` once took 552 s (8 s otherwise), `nstd107` 314 s (19,646 placements) where `nstd106` took 30 s (89,618), and `estd208` (40 placements) 177 s once, all of it waiting on the database (0.13 s CPU), then 7.5 s. `nstd35` on NCBI36 (444 placements) is slow every time: 628 s, and 32 min before the connection dropped; `nstd35` on NCBI35 (17,640) takes 5 s |
+| NCBI36 and NCBI35 studies are placed only on the 24 chromosomes. NCBI hosts no FASTA for these assemblies, so the references are fetched one chromosome at a time (ticket 13); their unlocalized scaffolds (88 and 86) and alternate loci aren't fetched | The study stops with an error naming the missing sequence. Nothing is written wrong | Held for all the sample studies: `estd3`, `estd208`, `nstd35`, `nstd37` (NCBI36) and `estd1`, `nstd35` (NCBI35), 2026-11-23 and 24 |
 | Contig names of `Submitted artifact` placements resolve through the assembly report | `unknown_chromosome` refusals | An artifact study |
 | Assembly names and versions: the FTP has GRCh37.p9 where the database has GRCh37.p13 | Wrong FASTA picked | The pipeline takes the assembly accession from the database (plan step 5.1) |
 | Withdrawn accessions are dropped whichever study withdrew them, as the exporters do (W4) | A variant withdrawn from one study and valid in another is lost from both | Count accessions withdrawn by a study other than their own |

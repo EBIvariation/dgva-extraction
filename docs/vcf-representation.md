@@ -271,7 +271,7 @@ day. Point 6 was checked on 2026-11-20 and decided on 2026-11-23.
    | complex structural alteration | `<COMPLEX_STRUCTURAL_ALTERATION>` |
    | complex chromosomal rearrangement | `<COMPLEX_CHROMOSOMAL_REARRANGEMENT>` |
    | complex substitution | `<COMPLEX_SUBSTITUTION>` |
-   | sequence alteration (`estd1`: 25,193 calls) | `<SEQUENCE_ALTERATION>` |
+   | sequence alteration (`estd3`: 29 calls, 29 regions) | `<SEQUENCE_ALTERATION>` |
    | `indel`, `delins` without a sequence | `<INDEL>`, `<DELINS>` |
    | copy-neutral loss of heterozygosity (`VC=SO:0001786`: point 6) | `<COPY_NEUTRAL_LOSS_OF_HETEROZYGOSITY>` |
    | loss of heterozygosity | `<LOSS_OF_HETEROZYGOSITY>` |

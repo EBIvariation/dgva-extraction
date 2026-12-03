@@ -477,6 +477,16 @@ def test_records_out_of_order_stop_the_writer(genome, tmp_path):
     assert not any(path.name.startswith('.dgva_extraction_') for path in tmp_path.iterdir())
 
 
+def test_padded_allele_starting_where_a_breakend_starts_is_written_before_it(genome, tmp_path):
+    # estd236: a breakend at its start and a symbolic allele padded with the base before, both starting at 63.
+    records = [call('essv1', 'interchromosomal_translocation', '1', 63, 63, breakend=Breakend(BreakendSide.LEFT)),
+               call('essv2', 'copy_number_loss', '1', 63, 70), call('essv3', 'copy_number_loss', '1', 64, 70),
+               call('essv4', 'copy_number_loss', '1', 66, 70)]
+    write_vcf(genome, tmp_path / 'test.vcf', records)
+    assert [(line[1], line[2]) for line in data_lines(tmp_path / 'test.vcf')] == [
+        ('62', 'essv2'), ('63', 'essv1'), ('63', 'essv3'), ('65', 'essv4')]
+
+
 def test_contig_that_comes_back_later_is_still_sorted(genome, tmp_path):
     # Two database names for one contig ('1' and 'chr1') sort apart in the database.
     records = [call('essv1', 'copy_number_loss', '1', 21, 30), call('essv2', 'copy_number_loss', '2', 21, 30),
