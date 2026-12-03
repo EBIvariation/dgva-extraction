@@ -19,6 +19,9 @@ It applies the rules written down in sprints 1 and 2 (reference/dgva-oracle-sche
 - experiments (ticket 16): each call carries its merged experiment description, which decides its calls analysis
   and VCF, and its validations as VALIDATION_RESULT=<description ID>:<result>. A call with no experiment, several,
   one that isn't discovery or genotyping, or a validation by an experiment outside the study fails the study.
+- samples (ticket 17): each call carries its samples' and samplesets' submitter IDs, its zygosity and its copy
+  number; the study's sample list (study_samples) and the assembly's taxonomy are read first. dgva_extraction.samples
+  decides the per-sample VCFs.
 """
 import heapq
 import itertools
@@ -28,6 +31,7 @@ from typing import Dict, Iterable, Iterator, List, Optional
 
 from dgva_extraction.experiments import CALLING_TYPES, Descriptions, description_sort_key
 from dgva_extraction.keys import SymbolicAlleles
+from dgva_extraction.samples import StudySamples
 from dgva_extraction.record import Breakend, BreakendSide, ConfidenceInterval, RecordKind, VariantRecord, \
     is_so_id, normalise_so_term
 
@@ -42,7 +46,8 @@ PLACEMENT_COLUMNS = (
     'accession', 'region_or_call', 'so_term', 'so_id', 'exchange_type', 'in_type_table', 'assertion_method',
     'assembly_known', 'placement_method', 'has_remap_score', 'chromosome', 'start_pos', 'stop_pos',
     'outer_start_pos', 'inner_start_pos', 'inner_stop_pos', 'outer_stop_pos', 'ci_start_minus', 'ci_start_plus',
-    'ci_stop_minus', 'ci_stop_plus', 'ciposleft', 'ciposright', 'ciendleft', 'ciendright',
+    'ci_stop_minus', 'ci_stop_plus', 'ciposleft', 'ciposright', 'ciendleft', 'ciendright', 'sample_links',
+    'sample_name', 'sampleset_links', 'sampleset_name', 'zygosity', 'zygosity_max', 'copy_number', 'copy_number_max',
 )
 
 
@@ -254,6 +259,10 @@ class StudyReader:
     counts: Counter = field(default_factory=Counter)
     plans: Dict[int, PlacementPlan] = field(default_factory=dict)
     descriptions: Optional[Descriptions] = None
+    study_samples: Optional[StudySamples] = None
+    taxonomy_id: Optional[int] = None
+    # accession -> {'sample': [names], 'sampleset': [names]}, for the calls with several of either (few).
+    multi_links: Dict[str, Dict[str, List[Optional[str]]]] = field(default_factory=dict)
 
     @property
     def binds(self):
@@ -265,6 +274,15 @@ class StudyReader:
         The study's experiment descriptions are read first: self.descriptions is set when this returns.
         """
         self.descriptions = Descriptions.from_rows(self.database.stream('study_experiments', {'study': self.study}))
+        self.study_samples = StudySamples.from_rows(self.study,
+                                                    self.database.stream('study_call_samples', {'study': self.study}))
+        taxonomy = [row['assembly_taxonomy_id'] for row in
+                    self.database.stream('assembly_taxonomy', {'assembly': self.assembly})]
+        self.taxonomy_id = int(taxonomy[0]) if taxonomy and taxonomy[0] is not None else None
+        self.multi_links = {}
+        for row in self.database.stream('study_multi_link_calls', {'study': self.study}):
+            links = self.multi_links.setdefault(row['accession'], {'sample': [], 'sampleset': []})
+            links[row['link_type']].append(row['name'])
         self.plans = plan_multi_placements(self.database.stream('multi_placement_variants', self.binds),
                                            self.alleles, self.counts)
         placements = self._placement_records(self.database.stream('study_records', self.binds))
@@ -372,6 +390,13 @@ class StudyReader:
             validations = self._validation_results(accession, group)
             if validations:
                 info['VALIDATION_RESULT'] = validations
+            call_samples = self._links(accession, row, 'sample')
+            call_samplesets = self._links(accession, row, 'sampleset')
+            self._count_links(call_samples, call_samplesets)
+            for column, plural in (('zygosity', 'zygosities'), ('copy_number', 'copy numbers')):
+                if row[column] != row[f'{column}_max']:
+                    raise ExtractionError(f'{accession}: several {plural} that disagree: '
+                                          f'{row[column]!r} and {row[column + "_max"]!r}')
         return VariantRecord(
             accession=accession, kind=kind, so_term=row['so_term'], so_id=self._so_id(row),
             chromosome=row['chromosome'], start=int(start), end=int(end),
@@ -379,7 +404,32 @@ class StudyReader:
             inner_end=_as_int(row['inner_stop_pos']), outer_end=_as_int(row['outer_stop_pos']),
             ci_pos=ci_pos, ci_end=ci_end, parents=parents, placement_method=row['placement_method'],
             placement_id=placement_id, info=info, experiment_description=experiment_description,
+            **({} if kind == RecordKind.REGION.value else {
+                'call_samples': call_samples, 'call_samplesets': call_samplesets,
+                'zygosity': row['zygosity'], 'copy_number': row['copy_number']}),
         )
+
+    def _links(self, accession, row, what):
+        """The submitter IDs of the call's samples or samplesets; a link to a missing or unnamed one fails."""
+        count = int(row[f'{what}_links'] or 0)
+        if count == 0:
+            return ()
+        names = [row[f'{what}_name']] if count == 1 else self.multi_links.get(accession, {}).get(what, [])
+        if len(names) != count:
+            raise ExtractionError(f'{accession}: {count} {what} links, but {len(names)} listed')
+        if any(not name for name in names):
+            raise ExtractionError(f'{accession}: linked to a {what} that is missing or has no submitter ID')
+        return tuple(sorted(set(names)))
+
+    def _count_links(self, call_samples, call_samplesets):
+        if len(call_samples) > 1:
+            self.counts['calls_with_several_samples'] += 1
+        if call_samples and call_samplesets:
+            self.counts['calls_with_sample_and_sampleset'] += 1
+        elif call_samplesets:
+            self.counts['calls_with_sampleset_only'] += 1
+        elif not call_samples:
+            self.counts['calls_with_neither_sample_nor_sampleset'] += 1
 
     def _call_experiment_description(self, accession, group):
         """The merged description of the call's experiment: one discovery or genotyping experiment per call."""

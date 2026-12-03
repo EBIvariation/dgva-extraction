@@ -95,11 +95,22 @@ class VariantRecord:
     breakend: Optional[Breakend] = None
     # The merged experiment description of a call (D1, G1...): which calls analysis, and so which VCF, it goes to.
     experiment_description: Optional[str] = None
+    # A call's samples and samplesets (submitter IDs), zygosity and copy number (ticket 17): they decide the
+    # per-sample VCFs the call goes to, and its GT and CN there (dgva_extraction.samples).
+    call_samples: Tuple[str, ...] = ()
+    call_samplesets: Tuple[str, ...] = ()
+    zygosity: Optional[str] = None
+    copy_number: Optional[object] = None
+    # Allele-specific copy numbers (VCF 4.4 section 5.6): one <CNV> ALT allele per distinct value, with INFO CN.
+    allele_copy_numbers: Tuple[float, ...] = ()
 
     def __post_init__(self):
         self.kind = RecordKind(self.kind)
         self.so_term = normalise_so_term(self.so_term)
         self.parents = tuple(self.parents)
+        self.call_samples = tuple(self.call_samples)
+        self.call_samplesets = tuple(self.call_samplesets)
+        self.allele_copy_numbers = tuple(self.allele_copy_numbers)
 
     @property
     def id(self):

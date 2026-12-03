@@ -24,8 +24,17 @@ def placement_row(placement_id, accession, chromosome='1', start=100, stop=200, 
         'parent_accession': None, 'parent_in_study': 0, 'parent_withdrawn': 0,
         'call_experiment_id': 1 if kind == 'call' else None, 'validation_experiment_id': None,
         'validation_result': None,
+        'sample_links': 0, 'sample_name': None, 'sampleset_links': 0, 'sampleset_name': None,
+        'zygosity': None, 'zygosity_max': None, 'copy_number': None, 'copy_number_max': None,
     }
     row.update(overrides)
+    # Tests give one zygosity or copy number; the query's MAX equals its MIN unless a test says otherwise.
+    for column in ('zygosity', 'copy_number'):
+        if column in overrides and f'{column}_max' not in overrides:
+            row[f'{column}_max'] = row[column]
+    for what in ('sample', 'sampleset'):
+        if overrides.get(f'{what}_name') and f'{what}_links' not in overrides:
+            row[f'{what}_links'] = 1
     return row
 
 
@@ -43,10 +52,12 @@ DEFAULT_EXPERIMENTS = (experiment_row(1),)
 
 class FakeDatabase:
     def __init__(self, records=(), translocations=(), side_list=(), multi_placements=(),
-                 experiments=DEFAULT_EXPERIMENTS):
+                 experiments=DEFAULT_EXPERIMENTS, call_samples=(), taxonomy_id=9606, multi_links=()):
         self.results = {'study_records': list(records), 'translocation_regions': list(translocations),
                         'study_side_list': list(side_list), 'multi_placement_variants': list(multi_placements),
-                        'study_experiments': list(experiments)}
+                        'study_experiments': list(experiments), 'study_call_samples': list(call_samples),
+                        'assembly_taxonomy': [{'assembly_taxonomy_id': taxonomy_id}],
+                        'study_multi_link_calls': list(multi_links)}
         self.calls = []
 
     def stream(self, name, binds):
@@ -54,9 +65,10 @@ class FakeDatabase:
         return iter(self.results[name])
 
 
-def read(rows, study='estd1', translocations=(), multi_placements=(), experiments=DEFAULT_EXPERIMENTS):
+def read(rows, study='estd1', translocations=(), multi_placements=(), experiments=DEFAULT_EXPERIMENTS,
+         multi_links=()):
     reader = StudyReader(FakeDatabase(rows, translocations, multi_placements=multi_placements,
-                                      experiments=experiments), study, 'GCA_000001405.1')
+                                      experiments=experiments, multi_links=multi_links), study, 'GCA_000001405.1')
     return reader, list(reader.records())
 
 
@@ -453,3 +465,33 @@ def test_call_linked_to_several_experiments_fails_the_study():
     rows = [placement_row(1, 'essv1', call_experiment_id=1), placement_row(1, 'essv1', call_experiment_id=3)]
     with pytest.raises(ExtractionError, match='several experiments: 1, 3'):
         read(rows, experiments=EXPERIMENTS_16)
+
+
+# --- Ticket 17: samples, zygosity and copy number on the records ---
+
+def test_calls_carry_their_samples_samplesets_zygosity_and_copy_number():
+    rows = [placement_row(1, 'essv1', sample_links=2, zygosity='Heterozygous', copy_number='1'),
+            placement_row(2, 'essv2', start=110, sampleset_name='POOL'),
+            placement_row(3, 'essv3', start=120, sample_name='S3'),
+            placement_row(4, 'essv4', start=125),
+            placement_row(5, 'esv5', start=130)]
+    multi = [{'accession': 'essv1', 'link_type': 'sample', 'link_id': 1, 'name': 'S1'},
+             {'accession': 'essv1', 'link_type': 'sample', 'link_id': 2, 'name': 'S2'}]
+    reader, records = read(rows, multi_links=multi)
+    assert [(r.call_samples, r.call_samplesets, r.zygosity, r.copy_number) for r in records] == [
+        (('S1', 'S2'), (), 'Heterozygous', '1'), ((), ('POOL',), None, None), (('S3',), (), None, None),
+        ((), (), None, None), ((), (), None, None)]
+    assert (reader.counts['calls_with_several_samples'], reader.counts['calls_with_sampleset_only'],
+            reader.counts['calls_with_neither_sample_nor_sampleset']) == (1, 1, 1)
+    assert reader.taxonomy_id == 9606
+
+
+@pytest.mark.parametrize('overrides, message', [
+    ({'zygosity': 'Heterozygous', 'zygosity_max': 'Homozygous'}, 'several zygosities that disagree'),
+    ({'copy_number': '1', 'copy_number_max': '3'}, 'several copy numbers that disagree'),
+    ({'sample_links': 1, 'sample_name': None}, 'linked to a sample that is missing or has no submitter ID'),
+    ({'sample_links': 2}, '2 sample links, but 0 listed'),
+])
+def test_call_link_problems_fail_the_study(overrides, message):
+    with pytest.raises(ExtractionError, match=message):
+        read([placement_row(1, 'essv1', **overrides)])

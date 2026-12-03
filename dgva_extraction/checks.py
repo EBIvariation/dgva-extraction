@@ -106,3 +106,45 @@ def validation_summary(rows: Iterable[dict], descriptions: Descriptions, max_exa
                                          for description, values in sorted(per_description.items())),
                 'several_descriptions': int(several), 'mixed_results': int(mixed)})
     return summary
+
+
+
+def samples_summary(rows: List[dict], copy_number_rows: List[dict] = ()):
+    """Ticket 17: rows of the "samples" step (check_samples_per_study.sql, plus the per-sample VCFs per analysis)."""
+    def number(row, column):
+        return int(row.get(column) or 0)
+
+    def total(column):
+        return sum(number(row, column) for row in rows)
+
+    with_files = [row for row in rows if row.get('vcfs_per_calls_analysis')]
+    per_sample = [row for row in with_files if number(row, 'calls_with_sample') or
+                  number(row, 'calls_with_sampleset_only')]
+    largest = sorted(per_sample, key=lambda row: -number(row, 'vcfs_per_calls_analysis'))[:5]
+    largest_text = ', '.join(f'{row["study_accession"]} ({row["vcfs_per_calls_analysis"]})' for row in largest)
+    several = [row for row in rows if number(row, 'calls_with_several_samples')]
+    max_samples = max((number(row, 'max_samples_per_call') for row in rows), default=0)
+    problems = '; '.join(row['sample_problem'] for row in rows if row.get('sample_problem')) or 'none'
+    copy_number_studies = sorted({row['study_accession'] for row in copy_number_rows})
+    copy_number_examples = ', '.join(f'{row["copy_number"]!r} ({row["calls"]})' for row in
+                                     sorted(copy_number_rows, key=lambda row: -int(row['calls']))[:8])
+    return [
+        f'- {len(rows)} studies with calls; {total("calls")} calls: {total("calls_with_sample")} with a sample, '
+        f'{total("calls_with_sampleset_only")} with a sampleset only, {total("calls_with_both")} with both, '
+        f'{total("calls_with_neither")} with neither.',
+        f'- {len(per_sample)} studies get per-sample VCFs: '
+        f'{sum(number(row, "vcfs_per_calls_analysis") for row in per_sample)} per-sample VCFs per calls analysis '
+        f'in all; the others keep one calls VCF with AF.',
+        f'- Most per-sample VCFs per calls analysis: {largest_text or "none"}.',
+        f'- **Calls with several samples:** {total("calls_with_several_samples")} in {len(several)} studies '
+        f'(at most {max_samples} samples on one call).',
+        f'- Calls with several samplesets: {total("calls_with_several_samplesets")}; with several zygosities: '
+        f'{total("calls_with_several_zygosities")}; with several copy numbers: '
+        f'{total("calls_with_several_copy_numbers")} (the reader fails a call whose values disagree).',
+        f'- Calls with a zygosity: {total("calls_with_zygosity")}; with a copy number: '
+        f'{total("calls_with_copy_number")}.',
+        f'- **Studies whose samples fail (name clash, unnamed link):** {problems}.',
+        f'- **Copy numbers that are not a number** (the study fails until decided): '
+        f'{sum(int(row["calls"]) for row in copy_number_rows)} calls in {len(copy_number_studies)} studies '
+        f'({", ".join(copy_number_studies[:10]) or "none"}); most common: {copy_number_examples or "none"}.',
+    ]

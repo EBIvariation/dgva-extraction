@@ -38,6 +38,9 @@ How the code treats a case today:
 | `invalid_reference_base` | A FASTA character that isn't a base or an IUPAC code | Not seen yet | Look at the FASTA |
 | `unmapped_value`, `duplicate_key` | A value with no key in `etc/vcf_keys.yaml`, or a key the writer sets itself | Only when new fields are added | Add the key (ticket 10 naming rules) |
 | `invalid_breakend` | A breakend record that spans more than one base, or carries a sequence | A guard: the reader makes breakends only from single-base placements | Look at the case |
+| `invalid_genotype` | No GT can be written: a species missing from `etc/ploidy.yaml`, an assembly with no taxonomy ID, or `Heterozygous` on a haploid sequence (ticket 17) | None in the sample studies since 2026-12-03: five diploid species were added (soybean, sorghum, horse, and DGVa's gorilla and dog taxonomy IDs), checked against every taxonomy with submitted placements | Add the species; look at the call |
+| `invalid_copy_number` | A copy number that can't be written: not a number, per-allele values that don't match the ploidy, or a total copy number in a VCF with no sample column, where INFO CN only holds allele-specific copy numbers (VCF 4.4 section 5.6) (ticket 17) | None in the sample studies. The whole-database `samples` check lists every copy number that isn't one number | Look at the values; decide where a total copy number without a sample goes |
+| `allele_copy_numbers_on_other_type` | Allele-specific copy numbers (`2,3`) on a type whose allele isn't `<CNV>`, `<DEL>` or `<DUP>`, or on a breakend or a sequence (ticket 17) | Not seen | Look at the case |
 | `unknown_event_type` | An `EVENTTYPE` that VCF 4.4 doesn't reserve and dgva-extraction doesn't declare | A guard: the reader writes `TRA` and `COMPLEX` only | Declare it in `DECLARED_EVENT_TYPES` (`vcf_writer.py`), which writes its `##EVENTTYPE` line |
 
 ## 1b. Approximated: written, with less than DGVa could give

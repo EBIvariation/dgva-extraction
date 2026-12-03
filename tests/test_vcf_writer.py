@@ -602,3 +602,76 @@ def test_variants_written_as_several_records_are_valid(genome, tmp_path):
         pytest.skip('vcf_validator is not installed')
     # vcf_validator warns on a single breakend joined on its right ('.T'), whose ALT doesn't start with REF by design.
     assert [error for error in errors if 'do not share the first nucleotide' not in error] == []
+
+
+def test_writers_sharing_a_small_handle_pool_write_the_same_files(builder, tmp_path):
+    """Ticket 17: many per-sample writers, at most 2 files open; closed parts are reopened in append mode."""
+    from dgva_extraction.vcf_writer import HandlePool
+    pool = HandlePool(max_open=2)
+    records = [call(f'essv{index}', 'copy_number_loss', chromosome, start, start + 5)
+               for index, (chromosome, start) in enumerate([('2', 10), ('2', 30), ('2', 50), ('1', 10), ('1', 40),
+                                                             ('1', 70)])]
+    outputs = {}
+    for pooled in (True, False):
+        writers = [StudyVcfWriter(str(tmp_path / f'{pooled}_{number}.vcf'), builder,
+                                  handle_pool=pool if pooled else None) for number in range(3)]
+        for index, record in enumerate(records):
+            writers[index % 3].write(record)
+            writers[(index + 1) % 3].write(record)
+        for writer in writers:
+            writer.finish()
+        outputs[pooled] = [(tmp_path / f'{pooled}_{number}.vcf').read_text() for number in range(3)]
+    assert outputs[True] == outputs[False]
+    assert pool.reopened > 0
+
+
+def test_handle_pool_for_system_stays_within_the_limit():
+    from dgva_extraction.vcf_writer import HandlePool
+    pool = HandlePool.for_system(reserve=64, cap=100)
+    assert 1 <= pool.max_open <= 100
+
+
+def test_allele_specific_copy_numbers_are_cnv_alleles_with_info_cn(genome, tmp_path):
+    """VCF 4.4 section 5.6: chr1 100 . T <CNV>,<CNV> . . SVLEN=30,30;CN=1,2 GT:CN 1/2:3"""
+    sample_builder = VcfLineBuilder(genome, samples=['S1'])
+    record = call('essv1', 'copy_number_gain', '1', 101, 130, allele_copy_numbers=(1, 2),
+                  samples={'S1': {'GT': '1/2', 'CN': 3}})
+    line = sample_builder.build(record)
+    fields = line.text().split('\t')
+    assert fields[4] == '<CNV>,<CNV>'
+    info = info_dict(fields[7])
+    assert (info['SVLEN'], info['CN'], info['END']) == ('30,30', '1,2', '130')
+    assert 'SVCLAIM' not in info
+    assert fields[8:] == ['GT:CN', '1/2:3']
+    path = tmp_path / 'cnv.vcf'
+    with StudyVcfWriter(str(path), sample_builder, reference_name='GCA_TEST.1') as writer:
+        writer.write(record)
+        writer.finish()
+    errors = vcf_validator_errors(str(path))
+    if errors is not None:
+        # vcf_validator 0.10.2 warns that the record's two <CNV> alleles are a duplicated variant: only a warning,
+        # and the form is the one section 5.6 gives. No error.
+        assert [error for error in errors if not error.endswith('(warning)')] == []
+
+
+def test_allele_specific_copy_numbers_without_samples_get_one_af_per_allele(builder):
+    line = builder.build(call('essv1', 'copy_number_loss', '1', 101, 130, allele_copy_numbers=(0, 1)))
+    info = info_dict(line.text().split('\t')[7])
+    assert (info['CN'], info['AF']) == ('0,1', '.,.')
+
+
+@pytest.mark.parametrize('so_term', ['inversion', 'insertion'])
+def test_allele_specific_copy_numbers_on_other_types_are_refused(builder, so_term):
+    with pytest.raises(RecordError, match='allele-specific copy numbers on a'):
+        builder.build(call('essv1', so_term, '1', 101, 130, allele_copy_numbers=(1, 2)))
+
+
+def test_confidence_intervals_have_one_pair_per_cnv_allele(builder):
+    """VCF 4.4: CIPOS and CIEND are Number=., two values per ALT allele."""
+    record = call('essv1', 'copy_number_gain', '1', 101, 130, allele_copy_numbers=(1, 2),
+                  ci_pos=ConfidenceInterval(-5, 5), ci_end=ConfidenceInterval(None, 0))
+    info = info_dict(builder.build(record).text().split('\t')[7])
+    assert (info['CIPOS'], info['CIEND']) == ('-5,5,-5,5', '.,0,.,0')
+    single = info_dict(builder.build(call('essv2', 'copy_number_gain', '1', 101, 130,
+                                          ci_pos=ConfidenceInterval(-5, 5))).text().split('\t')[7])
+    assert single['CIPOS'] == '-5,5'

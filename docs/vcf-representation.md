@@ -212,6 +212,34 @@ Calls with no individual sample, and calls with several samples (agreed 2026-11-
 - **A call linked to several samples is written in each sample's VCF**, under the same accession. It can be merged
   later if needed. The writer's one-record-per-accession rule applies within a file.
 
+Implemented in sprint 4, ticket 17 (2026-12-03, `dgva_extraction/samples.py`):
+- **File names:** `<study>_<assembly>[_<description>].<sample>.calls.vcf`. The description part is there when the
+  study has several calls analyses (ticket 16). In the sample part, characters other than letters, digits, `.`, `-`
+  and `_` become `_`. Two samples whose names, or file names, are the same fail the study. Some studies use bare
+  numbers as sample IDs (`nstd83`: `1` to `10`), which are valid VCF sample names.
+- **Header lines:** `##DGVa_sample=<name>` and `##DGVa_sample_type=sample|sampleset|unspecified`.
+- **`<study>.samples.tsv`** lists each VCF sample with its type, DGVa ID, BioSample accession and number of calls
+  (over all assemblies). It is input for the metadata (ticket 19).
+- **Ploidy:** the assembly's taxonomy ID comes from `GENOME_ASSEMBLY`. Organelle sequences are recognised from the
+  assembly report (`Assigned-Molecule-Location/Type` `Mitochondrion`, `Chloroplast`…), not by name, because the VCF
+  names contigs by accession.
+- **`CN` (VCF 4.4 section 5.6, agreed 2026-12-03):** FORMAT `CN` is the sample's total copy number. INFO `CN` holds
+  allele-specific copy numbers only:
+  - `VARIANT_CALL_COPY_NUMBER.COPY_NUMBER` is text, and a value of two numbers (`nstd37`: 89 calls, `2,3`, `1,2`…)
+    is one copy number per copy. It is written as one `<CNV>` ALT allele per distinct value, with `SVLEN`, `AF`,
+    `CIPOS` and `CIEND` repeated per allele, INFO `CN` the values, `GT` from the alleles (`1/2`, or `1/1` for `2,2`)
+    and FORMAT `CN` their sum: `<CNV>,<CNV> … CN=1,5 GT:CN 1/2:6`. The exact type stays in `VC`. The number of values
+    must match the ploidy;
+  - a total copy number in a VCF with no sample column has nowhere to go (INFO `CN` would misstate it), so the
+    record is refused (`invalid_copy_number`). None in the sample studies.
+- **`CIPOS`, `CIEND`:** `Number=.`, one pair per ALT allele (VCF 4.4), changed from `Number=2` with the `<CNV>,<CNV>`
+  records. vcf-validator 0.10.2 enforces the count.
+- **vcf-validator 0.10.2 warns** that the two `<CNV>` alleles of one record are a duplicated variant. It is a warning
+  only, and the form is the one section 5.6 gives.
+- **Open files:** every writer shares one pool of open files, sized from the system's limit (at most 4,096). When
+  the limit is reached, parts are closed and reopened in append mode, and the statistics record how many times
+  (`files_reopened`).
+
 Still open with this layout:
 - **Number of files:** about 2,500 per assembly for `estd214` and 2,750 for `nstd37`. eva-sub-cli validates each file,
   and eva-submission brokers each to ENA. Count the samples per study, and check with the core team (ticket 14).

@@ -11,6 +11,12 @@
 -- consecutive.
 -- A call's experiment (VARIANT_CALL_EXPERIMENT, ticket 16) decides its calls analysis. One per call is expected; a
 -- call with none or several fails the study in the reader.
+-- A call's samples and samplesets (ticket 17) decide its per-sample VCFs; its zygosity and copy number give GT and CN.
+-- They are read with per-call subqueries (index probes), not joins: joining the four tables made Oracle choose a plan
+-- that took 195 s instead of 15 s for nstd37. Each gives a count and one name (MIN); the calls with several samples
+-- or samplesets are listed by study_multi_link_calls.sql. MIN and MAX of the zygosity and of the copy number differ
+-- when a call has several values that disagree: the reader fails the study. The submitter IDs are cast to text, as in
+-- study_call_samples.sql, so that numeric IDs match the sample list.
 -- Ordered in the database by chromosome name, start, accession and placement, so the writer can stream.
 -- Binds: study (a study accession), assembly (an assembly accession).
 SELECT
@@ -48,7 +54,25 @@ SELECT
     CASE WHEN pw.variant_accession IS NULL THEN 0 ELSE 1 END AS parent_withdrawn,
     vce.experiment_id AS call_experiment_id,
     val.validation_experiment_id,
-    val.validation_result
+    val.validation_result,
+    (SELECT COUNT(*) FROM dgva.variant_call_sample x
+     WHERE x.variant_call_accession = vs.variant_accession) AS sample_links,
+    (SELECT MIN(CAST(sa.submitter_sample_id AS VARCHAR(4000))) FROM dgva.variant_call_sample x
+         JOIN dgva.dgva_sample sa ON sa.sample_id = x.sample_id
+     WHERE x.variant_call_accession = vs.variant_accession) AS sample_name,
+    (SELECT COUNT(*) FROM dgva.variant_call_sampleset y
+     WHERE y.variant_call_accession = vs.variant_accession) AS sampleset_links,
+    (SELECT MIN(CAST(ss.submitter_sampleset_id AS VARCHAR(4000))) FROM dgva.variant_call_sampleset y
+         JOIN dgva.dgva_sampleset ss ON ss.sampleset_id = y.sampleset_id
+     WHERE y.variant_call_accession = vs.variant_accession) AS sampleset_name,
+    (SELECT MIN(z.zygosity) FROM dgva.variant_call_zygosity z
+     WHERE z.variant_call_accession = vs.variant_accession) AS zygosity,
+    (SELECT MAX(z.zygosity) FROM dgva.variant_call_zygosity z
+     WHERE z.variant_call_accession = vs.variant_accession) AS zygosity_max,
+    (SELECT MIN(c.copy_number) FROM dgva.variant_call_copy_number c
+     WHERE c.variant_call_accession = vs.variant_accession) AS copy_number,
+    (SELECT MAX(c.copy_number) FROM dgva.variant_call_copy_number c
+     WHERE c.variant_call_accession = vs.variant_accession) AS copy_number_max
 FROM dgva.variant_study vs
     JOIN dgva.variant_placement p ON p.variant_study_id = vs.variant_study_id
     LEFT JOIN dgva.variant_placement_method m ON m.variant_placement_id = p.variant_placement_id

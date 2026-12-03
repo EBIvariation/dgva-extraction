@@ -19,8 +19,11 @@ from dgva_extraction.keys import SymbolicAlleles
 from dgva_extraction.record import is_so_id
 from dgva_extraction.reader import ExtractionError, StudyReader, placement_class, study_side_list, \
     write_side_list
-from dgva_extraction.reference import FastaReference, Genome
-from dgva_extraction.vcf_writer import StudyVcfWriter, VcfLineBuilder
+from dgva_extraction.genotype import GenotypeError, PloidyMap
+from dgva_extraction.reference import FastaReference, Genome, ReferenceLookupError
+from dgva_extraction.samples import CopyNumberError, SampleError, SampleRouter, StudySamples, VcfSample, \
+    file_name_part, parse_copy_number
+from dgva_extraction.vcf_writer import HandlePool, StudyVcfWriter, VcfLineBuilder
 
 logger = log_cfg.get_logger(__name__)
 
@@ -160,7 +163,7 @@ def duplicate_placements(args):
     return 0
 
 
-CHECK_STEPS = ('list_studies', 'check_types', 'experiments', 'calls_per_experiment', 'validations')
+CHECK_STEPS = ('list_studies', 'check_types', 'experiments', 'calls_per_experiment', 'validations', 'samples')
 
 
 def _check_descriptions(database, context, output_dir):
@@ -247,9 +250,46 @@ def _check_validations(database, args, context):
     return lines
 
 
+def _check_samples(database, args, context):
+    """Ticket 17: per study, how calls link to samples, and how many per-sample VCFs each calls analysis gets."""
+    descriptions = _check_descriptions(database, context, args.output_dir)
+    studies = [args.study] if args.study else descriptions.studies()
+    rows = []
+    copy_number_rows = []
+    for number, study in enumerate(studies, start=1):
+        started = time.time()
+        counts = list(database.stream('check_samples_per_study', {'study': study}))
+        if not counts:
+            continue
+        row = dict(counts[0])
+        try:
+            study_samples = StudySamples.from_rows(study, database.stream('study_call_samples', {'study': study}))
+            row['vcfs_per_calls_analysis'] = len(study_samples.samples) or 1
+            row['sample_problem'] = ''
+        except SampleError as error:
+            row['vcfs_per_calls_analysis'] = ''
+            row['sample_problem'] = str(error)
+        values = list(database.stream('check_copy_number_values', {'study': study}))
+        not_numbers = []
+        for value_row in values:
+            try:
+                parse_copy_number(study, value_row['copy_number'])
+            except CopyNumberError:
+                not_numbers.append(value_row)
+                copy_number_rows.append(value_row)
+        row['calls_with_copy_number_not_a_number'] = sum(int(item['calls']) for item in not_numbers)
+        rows.append(row)
+        logger.info(f'samples: {study} ({number}/{len(studies)}), {time.time() - started:.1f} s')
+    columns = list(rows[0]) if rows else ['study_accession']
+    write_rows(os.path.join(args.output_dir, 'samples_per_study.tsv'), columns, rows)
+    write_rows(os.path.join(args.output_dir, 'copy_numbers_not_numbers.tsv'),
+               ['study_accession', 'copy_number', 'calls'], copy_number_rows)
+    return checks.samples_summary(rows, copy_number_rows)
+
+
 CHECK_FUNCTIONS = {'list_studies': _check_list_studies, 'check_types': _check_types,
                    'experiments': _check_experiments, 'calls_per_experiment': _check_calls_per_experiment,
-                   'validations': _check_validations}
+                   'validations': _check_validations, 'samples': _check_samples}
 
 
 def run_checks(args):
@@ -300,18 +340,21 @@ def extract(args):
     fasta = FastaReference(args.fasta)
     genome = Genome(fasta, args.assembly_report, args.assembly)
     builder = VcfLineBuilder(genome)
-    # Label -> writer: 'regions', then 'calls' or 'calls_<description>', created when their first record comes.
+    # One open-file pool for every writer: a study can have thousands of per-sample VCFs (ticket 17).
+    pool = HandlePool.for_system()
+    # Label -> writer: 'regions', then 'calls[_<description>][.<sample>]', created when their first record comes.
     writers = {}
+    samples_of = {}
 
-    def new_writer(label, path, kind, extra_meta=()):
+    def new_writer(label, path, kind, extra_meta=(), line_builder=None):
         writers[label] = StudyVcfWriter(
-            path, builder, reference_name=args.assembly,
+            path, line_builder or builder, reference_name=args.assembly,
             meta_lines=[('DGVa_study', args.study), ('DGVa_assembly', args.assembly), ('DGVa_records', kind),
                         *extra_meta],
-            source=f'dgva-extraction {__version__}')
+            source=f'dgva-extraction {__version__}', handle_pool=pool)
         return writers[label]
 
-    def writer_for(record, calling_descriptions):
+    def writer_for(record, calling_descriptions, sample=None):
         if record.kind.value == 'region':
             return writers.get('regions') or new_writer('regions', f'{prefix}.regions.vcf', 'regions')
         description = record.experiment_description
@@ -320,10 +363,29 @@ def extract(args):
                                   f'calling descriptions ({", ".join(calling_descriptions)})')
         several = len(calling_descriptions) > 1
         label = f'calls_{description}' if several else 'calls'
+        path = f'{prefix}_{description}' if several else prefix
+        extra_meta = [('DGVa_experiment_description', description)]
+        line_builder = None
+        if sample is not None:
+            label += f'.{file_name_part(sample)}'
+            path += f'.{file_name_part(sample)}'
+            extra_meta += [('DGVa_sample', sample), ('DGVa_sample_type', samples_of[sample].sample_type)]
+            line_builder = VcfLineBuilder(genome, builder.key_table, builder.alleles, samples=[sample])
         if label not in writers:
-            path = f'{prefix}_{description}.calls.vcf' if several else f'{prefix}.calls.vcf'
-            new_writer(label, path, 'calls', [('DGVa_experiment_description', description)])
+            new_writer(label, f'{path}.calls.vcf', 'calls', extra_meta, line_builder)
         return writers[label]
+
+    def write_call(record, router, calling_descriptions):
+        try:
+            per_sample = router.per_sample_records(record)
+        except (GenotypeError, ReferenceLookupError, CopyNumberError) as error:
+            reason = {GenotypeError: 'invalid_genotype', ReferenceLookupError: 'unknown_chromosome',
+                      CopyNumberError: 'invalid_copy_number'}[type(error)]
+            targets = router.targets(record) or [None]
+            writer_for(record, calling_descriptions, targets[0]).refuse(record, reason, str(error))
+            return
+        for sample, sample_record in per_sample:
+            writer_for(sample_record, calling_descriptions, sample).write(sample_record)
 
     status = 0
     reader = None
@@ -336,8 +398,15 @@ def extract(args):
                 write_experiment_descriptions(os.path.join(args.output_dir,
                                                            f'{args.study}.experiment_descriptions.tsv'),
                                               reader.descriptions)
+                samples_of.update((sample.name, sample) for sample in reader.study_samples.samples)
+                write_rows(os.path.join(args.output_dir, f'{args.study}.samples.tsv'), VcfSample.COLUMNS,
+                           [sample.row() for sample in reader.study_samples.samples])
+                router = SampleRouter(reader.study_samples, PloidyMap.load(), reader.taxonomy_id, genome)
                 for record in records:
-                    writer_for(record, calling_descriptions).write(record)
+                    if record.kind.value == 'region':
+                        writer_for(record, calling_descriptions).write(record)
+                    else:
+                        write_call(record, router, calling_descriptions)
                 refused = sum(sum(writer.statistics.refused.values()) for writer in writers.values())
                 if refused:
                     # One refused record fails the whole study: no VCF is written.
@@ -368,14 +437,18 @@ def extract(args):
                         handle.write(f'all\treader\t{name}\t{count}\n')
                     handle.write(f'all\trun\tseconds\t{time.monotonic() - started:.1f}\n')
                     handle.write(f'all\trun\tpeak_memory_mb\t{peak_memory_mb():.1f}\n')
+                    handle.write(f'all\trun\tvcf_files\t{len(writers)}\n')
+                    handle.write(f'all\trun\topen_file_limit\t{pool.max_open}\n')
+                    handle.write(f'all\trun\tfiles_reopened\t{pool.reopened}\n')
     finally:
         for writer in writers.values():
             writer.abort()  # no-op for a finished writer; removes temporary files otherwise
         fasta.close()
-    written = ', '.join(f'{writer.statistics.written} in {os.path.basename(writer.output_path)}'
-                        for _, writer in sorted(writers.items())) or 'no record'
-    print(f'{args.study} {args.assembly}: {written}; {len(reader.side_list)} on the side list. '
-          f'Statistics in {prefix}.stats.tsv')
+    calls_files = [writer for label, writer in writers.items() if label != 'regions']
+    regions = writers.get('regions')
+    print(f'{args.study} {args.assembly}: {sum(writer.statistics.written for writer in calls_files)} call records '
+          f'in {len(calls_files)} VCF(s), {regions.statistics.written if regions else 0} regions; '
+          f'{len(reader.side_list)} on the side list. Statistics in {prefix}.stats.tsv')
     return status
 
 
@@ -409,7 +482,7 @@ def build_parser():
     command.add_argument('--output', required=True)
 
     command = commands.add_parser('checks', help='Off-hours checks over the whole database (full scans): study list, '
-                                                 'types in use, calls analyses per experiment, validations')
+                                                 'types in use, calls analyses per experiment, validations, samples')
     command.add_argument('--output-dir', required=True)
     command.add_argument('--step', action='append', choices=CHECK_STEPS,
                          help='Run only this step (repeatable). Default: all, in order')

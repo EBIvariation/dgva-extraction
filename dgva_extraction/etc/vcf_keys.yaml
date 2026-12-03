@@ -49,7 +49,7 @@
 
 - key: CIPOS
   field: INFO
-  number: 2
+  number: .
   type: Integer
   description: Confidence interval around POS for symbolic structural variants
   source: VARIANT_PLACEMENT_CIPOSLEFT/RIGHT; else VARIANT_PLACEMENT_CI_START; else outer and inner start
@@ -59,7 +59,7 @@
 
 - key: CIEND
   field: INFO
-  number: 2
+  number: .
   type: Integer
   description: Confidence interval around END for symbolic structural variants
   source: VARIANT_PLACEMENT_CIENDLEFT/RIGHT; else VARIANT_PLACEMENT_CI_STOP; else inner and outer stop
