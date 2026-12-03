@@ -172,9 +172,11 @@ samples or samplesets, must list samples without a VCF column. A study with no s
 pseudo-sample in the metadata (open, ticket 14). Pseudo-samples need `collection date` and `geographic location`
 (`not provided` is accepted).
 
-### 4b2. Experiments, decided on 2026-11-20; implemented in sprint 4, ticket 16
+### 4b2. Experiments: done (sprint 4, ticket 16, 2026-12-03)
 
-**Implemented (2026-12-03, branch `sprint4-experiments`), not yet run on the database.** The reader reads each call's
+**Done (branch `sprint4-experiments`).** On the sample studies, the calls VCFs match the 2026-11-20 count of
+analyses, each description's call count matches it, and the call totals are unchanged from sprint 3. No study failed
+on the new guards. The reader reads each call's
 experiment and validations, `extract` writes one calls VCF per discovery or genotyping description, and
 `<study>.experiment_descriptions.tsv` lists the descriptions. The cases that fail the study are in section 2.
 Decided (ticket 10, point 5):
