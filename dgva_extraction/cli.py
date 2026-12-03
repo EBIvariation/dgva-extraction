@@ -17,7 +17,8 @@ from dgva_extraction.config import database_config, load_config
 from dgva_extraction.database import DgvaDatabase
 from dgva_extraction.keys import SymbolicAlleles
 from dgva_extraction.record import is_so_id
-from dgva_extraction.reader import StudyReader, placement_class, study_side_list, write_side_list
+from dgva_extraction.reader import ExtractionError, StudyReader, placement_class, study_side_list, \
+    write_side_list
 from dgva_extraction.reference import FastaReference, Genome
 from dgva_extraction.vcf_writer import StudyVcfWriter, VcfLineBuilder
 
@@ -281,8 +282,15 @@ def run_checks(args):
 
 
 # Regions and calls go to separate VCFs, for separate EVA analyses: the regions are DGVa's clusters of the submitted
-# calls, not the raw submitted data (docs/vcf-representation.md).
+# calls, not the raw submitted data (docs/vcf-representation.md). The calls are split further, one VCF per merged
+# discovery or genotyping description (ticket 16): <study>_<assembly>_<description>.calls.vcf when the study has
+# several, <study>_<assembly>.calls.vcf otherwise.
 RECORD_FILES = ('calls', 'regions')
+
+
+def write_experiment_descriptions(path, descriptions):
+    rows = list(descriptions.rows())
+    write_rows(path, list(rows[0]) if rows else ['study_accession', 'experiment_type', 'description_id'], rows)
 
 
 def extract(args):
@@ -292,30 +300,54 @@ def extract(args):
     fasta = FastaReference(args.fasta)
     genome = Genome(fasta, args.assembly_report, args.assembly)
     builder = VcfLineBuilder(genome)
-    writers = {
-        kind: StudyVcfWriter(f'{prefix}.{kind}.vcf', builder, reference_name=args.assembly,
-                             meta_lines=[('DGVa_study', args.study), ('DGVa_assembly', args.assembly),
-                                         ('DGVa_records', kind)],
-                             source=f'dgva-extraction {__version__}')
-        for kind in RECORD_FILES
-    }
+    # Label -> writer: 'regions', then 'calls' or 'calls_<description>', created when their first record comes.
+    writers = {}
+
+    def new_writer(label, path, kind, extra_meta=()):
+        writers[label] = StudyVcfWriter(
+            path, builder, reference_name=args.assembly,
+            meta_lines=[('DGVa_study', args.study), ('DGVa_assembly', args.assembly), ('DGVa_records', kind),
+                        *extra_meta],
+            source=f'dgva-extraction {__version__}')
+        return writers[label]
+
+    def writer_for(record, calling_descriptions):
+        if record.kind.value == 'region':
+            return writers.get('regions') or new_writer('regions', f'{prefix}.regions.vcf', 'regions')
+        description = record.experiment_description
+        if description not in calling_descriptions:
+            raise ExtractionError(f'{record.accession}: description {description} is not one of the study\'s '
+                                  f'calling descriptions ({", ".join(calling_descriptions)})')
+        several = len(calling_descriptions) > 1
+        label = f'calls_{description}' if several else 'calls'
+        if label not in writers:
+            path = f'{prefix}_{description}.calls.vcf' if several else f'{prefix}.calls.vcf'
+            new_writer(label, path, 'calls', [('DGVa_experiment_description', description)])
+        return writers[label]
+
     status = 0
+    reader = None
     try:
         with connect(args) as database:
             reader = StudyReader(database, args.study, args.assembly)
             try:
-                for record in reader.records():
-                    writers['regions' if record.kind.value == 'region' else 'calls'].write(record)
+                records = reader.records()
+                calling_descriptions = reader.descriptions.calling_descriptions(args.study)
+                write_experiment_descriptions(os.path.join(args.output_dir,
+                                                           f'{args.study}.experiment_descriptions.tsv'),
+                                              reader.descriptions)
+                for record in records:
+                    writer_for(record, calling_descriptions).write(record)
                 refused = sum(sum(writer.statistics.refused.values()) for writer in writers.values())
                 if refused:
-                    # One refused record fails the whole study: neither VCF is written.
+                    # One refused record fails the whole study: no VCF is written.
                     status = 1
                     logger.error('%s %s failed: %s record(s) refused; no VCF was written. See the statistics.',
                                  args.study, args.assembly, refused)
                     for writer in writers.values():
                         writer.abort()
                 else:
-                    for kind, writer in writers.items():
+                    for writer in writers.values():
                         if writer.statistics.written == 0:
                             writer.abort()
                             continue
@@ -326,12 +358,12 @@ def extract(args):
                 write_side_list(prefix + '.side_list.tsv', reader.side_list)
                 with open(prefix + '.stats.tsv', 'w') as handle:
                     handle.write('file\tcategory\tvalue\tcount\n')
-                    for kind, writer in writers.items():
+                    for label, writer in sorted(writers.items()):
                         for category, value, count in writer.statistics.rows():
-                            handle.write(f'{kind}\t{category}\t{value}\t{count}\n')
+                            handle.write(f'{label}\t{category}\t{value}\t{count}\n')
                         for reason, examples in sorted(writer.statistics.refused_examples.items()):
                             for example in examples:
-                                handle.write(f'{kind}\trefused_example\t{reason}\t{example}\n')
+                                handle.write(f'{label}\trefused_example\t{reason}\t{example}\n')
                     for name, count in sorted(reader.counts.items()):
                         handle.write(f'all\treader\t{name}\t{count}\n')
                     handle.write(f'all\trun\tseconds\t{time.monotonic() - started:.1f}\n')
@@ -340,8 +372,9 @@ def extract(args):
         for writer in writers.values():
             writer.abort()  # no-op for a finished writer; removes temporary files otherwise
         fasta.close()
-    written = ', '.join(f'{writers[kind].statistics.written} {kind}' for kind in RECORD_FILES)
-    print(f'{args.study} {args.assembly}: {written} written, {len(reader.side_list)} on the side list. '
+    written = ', '.join(f'{writer.statistics.written} in {os.path.basename(writer.output_path)}'
+                        for _, writer in sorted(writers.items())) or 'no record'
+    print(f'{args.study} {args.assembly}: {written}; {len(reader.side_list)} on the side list. '
           f'Statistics in {prefix}.stats.tsv')
     return status
 

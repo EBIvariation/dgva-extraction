@@ -5,9 +5,12 @@
 -- reader puts them on the side list (W3).
 -- Types, SO terms, assertion methods and the assembly are left-joined so that a missing one (W2) reaches the reader,
 -- which fails the study, instead of the row silently disappearing as in the legacy exporter.
--- One row per placement and parent region (LINKED_VARIANT): a placement with several parents has several rows. The
--- CIPOS*/CIEND* tables have no primary key, so a duplicated CI row also repeats the placement; the reader checks that
--- repeated rows agree. Rows of one placement are consecutive.
+-- One row per placement, parent region (LINKED_VARIANT) and validation (VARIANT_CALL_VALIDATION, ticket 16): a
+-- placement with several parents or validations has several rows. The CIPOS*/CIEND* tables have no primary key, so a
+-- duplicated CI row also repeats the placement; the reader checks that repeated rows agree. Rows of one placement are
+-- consecutive.
+-- A call's experiment (VARIANT_CALL_EXPERIMENT, ticket 16) decides its calls analysis. One per call is expected; a
+-- call with none or several fails the study in the reader.
 -- Ordered in the database by chromosome name, start, accession and placement, so the writer can stream.
 -- Binds: study (a study accession), assembly (an assembly accession).
 SELECT
@@ -42,7 +45,10 @@ SELECT
     er.ciendright,
     lv.variant_region_accession AS parent_accession,
     CASE WHEN ps.variant_study_id IS NULL THEN 0 ELSE 1 END AS parent_in_study,
-    CASE WHEN pw.variant_accession IS NULL THEN 0 ELSE 1 END AS parent_withdrawn
+    CASE WHEN pw.variant_accession IS NULL THEN 0 ELSE 1 END AS parent_withdrawn,
+    vce.experiment_id AS call_experiment_id,
+    val.validation_experiment_id,
+    val.validation_result
 FROM dgva.variant_study vs
     JOIN dgva.variant_placement p ON p.variant_study_id = vs.variant_study_id
     LEFT JOIN dgva.variant_placement_method m ON m.variant_placement_id = p.variant_placement_id
@@ -74,6 +80,10 @@ FROM dgva.variant_study vs
     LEFT JOIN dgva.variant_study ps
         ON ps.variant_accession = lv.variant_region_accession AND ps.study_accession = vs.study_accession
     LEFT JOIN dgva.variant_withdrawn pw ON pw.variant_accession = lv.variant_region_accession
+    LEFT JOIN dgva.variant_call_experiment vce
+        ON vs.region_or_call = 'call' AND vce.variant_call_accession = vs.variant_accession
+    LEFT JOIN dgva.variant_call_validation val
+        ON vs.region_or_call = 'call' AND val.variant_call_accession = vs.variant_accession
 WHERE vs.study_accession = :study
     AND p.assembly_accession = :assembly
     AND NOT EXISTS (SELECT 1 FROM dgva.variant_withdrawn w WHERE w.variant_accession = vs.variant_accession)

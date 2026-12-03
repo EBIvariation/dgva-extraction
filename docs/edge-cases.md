@@ -130,6 +130,8 @@ section 1d. Not run on NCBI35/36: see section 1e.
 | Both CI sets (`CIPOS*`/`CIEND*` and `CI_START`/`CI_STOP`) on one placement | 0 | `_confidence_intervals()` |
 | Duplicated rows that disagree. The CI and allele tables have no primary key. | not counted | `_single_placement_row()` |
 | A parent region in another study | 0 | `_parents()` |
+| A call with no experiment, with several, with one outside its study, or with one that is neither discovery nor genotyping (ticket 16) | not counted per call; the off-hours check found no calls on an unknown experiment | `_call_experiment_description()` |
+| A validation by an experiment outside the study, or with no result (ticket 16) | not counted | `_validation_results()` |
 
 ## 3. Not written; on the side list
 
@@ -170,9 +172,12 @@ samples or samplesets, must list samples without a VCF column. A study with no s
 pseudo-sample in the metadata (open, ticket 14). Pseudo-samples need `collection date` and `geographic location`
 (`not provided` is accepted).
 
-### 4b2. Experiments, decided on 2026-11-20 and planned for sprint 4
+### 4b2. Experiments, decided on 2026-11-20; implemented in sprint 4, ticket 16
 
-Not read today, so every call of a study and assembly goes to one calls analysis. Decided (ticket 10, point 5):
+**Implemented (2026-12-03, branch `sprint4-experiments`), not yet run on the database.** The reader reads each call's
+experiment and validations, `extract` writes one calls VCF per discovery or genotyping description, and
+`<study>.experiment_descriptions.tsv` lists the descriptions. The cases that fail the study are in section 2.
+Decided (ticket 10, point 5):
 - experiments with an identical description (type, method type, analysis type, detection method, platforms) are
   merged; each merged description has an ID and is described once in the metadata;
 - one calls analysis per discovery (or genotyping) description and submitted assembly: 384 instead of 225 (one per
@@ -185,8 +190,9 @@ Needs `VARIANT_CALL_EXPERIMENT` (one experiment per call), `VARIANT_CALL_VALIDAT
 ### 4c. Fields the GVF already carries, which no ticket covers
 
 The gap table lists only what the GVF lacks. These columns reach the GVF (reference document, "Columns that reach
-the GVF"), so a VCF without them loses data that the GVF has. None has a key in `etc/vcf_keys.yaml` yet, and
-**no sprint 3 or sprint 4 ticket reads them**:
+the GVF"), so a VCF without them loses data that the GVF has. Keys are agreed in `etc/vcf_keys.yaml` for some of
+them (`SUBMITTER_VARIANT_ID`, `DESCRIPTION`, `PHENOTYPE`, `EXTERNAL_LINKS`, `CLNSIG`, `SOMATIC`, `AC`, `AN`). Reading
+them is ticket 20 of the sprint 4 draft (planned for sprint 5):
 
 | Data | Tables | GVF attribute | Legacy VCF key |
 |---|---|---|---|

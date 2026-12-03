@@ -22,15 +22,31 @@ def placement_row(placement_id, accession, chromosome='1', start=100, stop=200, 
         'ci_start_minus': None, 'ci_start_plus': None, 'ci_stop_minus': None, 'ci_stop_plus': None,
         'ciposleft': None, 'ciposright': None, 'ciendleft': None, 'ciendright': None,
         'parent_accession': None, 'parent_in_study': 0, 'parent_withdrawn': 0,
+        'call_experiment_id': 1 if kind == 'call' else None, 'validation_experiment_id': None,
+        'validation_result': None,
     }
     row.update(overrides)
     return row
 
 
+def experiment_row(experiment_id, submitter_id=None, experiment_type='Discovery', study='estd1', has_calls=1,
+                   method='Oligo aCGH', platform='Agilent 244K'):
+    return {'experiment_id': experiment_id, 'study_accession': study,
+            'submitter_experiment_id': submitter_id if submitter_id is not None else experiment_id,
+            'experiment_type': experiment_type, 'method_type': method, 'analysis_type': 'Probe signal intensity',
+            'detection_method': 'Log2 ratio', 'platform_name': platform, 'has_calls': has_calls}
+
+
+# One discovery experiment, ID 1: every call of placement_row() belongs to it unless a test says otherwise.
+DEFAULT_EXPERIMENTS = (experiment_row(1),)
+
+
 class FakeDatabase:
-    def __init__(self, records=(), translocations=(), side_list=(), multi_placements=()):
+    def __init__(self, records=(), translocations=(), side_list=(), multi_placements=(),
+                 experiments=DEFAULT_EXPERIMENTS):
         self.results = {'study_records': list(records), 'translocation_regions': list(translocations),
-                        'study_side_list': list(side_list), 'multi_placement_variants': list(multi_placements)}
+                        'study_side_list': list(side_list), 'multi_placement_variants': list(multi_placements),
+                        'study_experiments': list(experiments)}
         self.calls = []
 
     def stream(self, name, binds):
@@ -38,9 +54,9 @@ class FakeDatabase:
         return iter(self.results[name])
 
 
-def read(rows, study='estd1', translocations=(), multi_placements=()):
-    reader = StudyReader(FakeDatabase(rows, translocations, multi_placements=multi_placements), study,
-                         'GCA_000001405.1')
+def read(rows, study='estd1', translocations=(), multi_placements=(), experiments=DEFAULT_EXPERIMENTS):
+    reader = StudyReader(FakeDatabase(rows, translocations, multi_placements=multi_placements,
+                                      experiments=experiments), study, 'GCA_000001405.1')
     return reader, list(reader.records())
 
 
@@ -381,3 +397,59 @@ def test_reader_applies_the_plan_to_the_records():
         ('nssv5', 100, 900), ('nssv6', 950, 950), ('nssv6_2', 50, 50)]
     assert records[1].breakend == Breakend(BreakendSide.LEFT, '15', 50, BreakendSide.LEFT)
     assert [(entry.accession, entry.reason) for entry in reader.side_list] == [('nssv5', 'merged_breakpoint')]
+
+
+# --- Ticket 16: experiments and validations ---
+
+EXPERIMENTS_16 = (
+    experiment_row(1, 2), experiment_row(2, 1),  # identical: both D1 (submitter ID 1 comes first)
+    experiment_row(3, 3, platform='Illumina 1M'),  # D2
+    experiment_row(4, 4, 'Validation', method='PCR', has_calls=0),  # V1
+    experiment_row(5, 5, 'Validation', method='FISH', has_calls=0),  # V2
+    experiment_row(6, 6, 'Genotyping', has_calls=0),  # G1, no calls
+)
+
+
+def test_calls_carry_their_merged_experiment_description():
+    rows = [placement_row(1, 'essv1', call_experiment_id=1), placement_row(2, 'essv2', start=110,
+                                                                           call_experiment_id=2),
+            placement_row(3, 'essv3', start=120, call_experiment_id=3), placement_row(4, 'esv4', start=130)]
+    reader, records = read(rows, experiments=EXPERIMENTS_16)
+    assert [record.experiment_description for record in records] == ['D1', 'D1', 'D2', None]
+    assert reader.descriptions.calling_descriptions('estd1') == ['D1', 'D2']
+    assert reader.counts['calls_with_description_D1'] == 2
+    assert ('study_experiments', {'study': 'estd1'}) in reader.database.calls
+
+
+def test_validation_results_one_per_validation_in_a_fixed_order():
+    rows = [placement_row(1, 'essv1', validation_experiment_id=5, validation_result='Fail'),
+            placement_row(1, 'essv1', validation_experiment_id=4, validation_result='Pass'),
+            # Repeated by a second parent: counted once.
+            placement_row(1, 'essv1', validation_experiment_id=4, validation_result='Pass'),
+            placement_row(1, 'essv1', validation_experiment_id=4, validation_result='Inconclusive')]
+    reader, records = read(rows, experiments=EXPERIMENTS_16)
+    assert records[0].info['VALIDATION_RESULT'] == ['V1:Inconclusive', 'V1:Pass', 'V2:Fail']
+    assert (reader.counts['calls_validated'], reader.counts['validation_results']) == (1, 3)
+
+
+def test_unvalidated_call_has_no_validation_result():
+    _, records = read([placement_row(1, 'essv1')])
+    assert 'VALIDATION_RESULT' not in records[0].info
+
+
+@pytest.mark.parametrize('overrides, message', [
+    ({'call_experiment_id': None}, 'call with no experiment'),
+    ({'call_experiment_id': 99}, 'experiment 99 is not an experiment of study estd1'),
+    ({'call_experiment_id': 4}, 'Validation experiment 4, not a discovery or genotyping'),
+    ({'validation_experiment_id': 99, 'validation_result': 'Pass'}, 'validated by experiment 99'),
+    ({'validation_experiment_id': 4, 'validation_result': None}, 'with no result'),
+])
+def test_experiment_problems_fail_the_study(overrides, message):
+    with pytest.raises(ExtractionError, match=message):
+        read([placement_row(1, 'essv1', **overrides)], experiments=EXPERIMENTS_16)
+
+
+def test_call_linked_to_several_experiments_fails_the_study():
+    rows = [placement_row(1, 'essv1', call_experiment_id=1), placement_row(1, 'essv1', call_experiment_id=3)]
+    with pytest.raises(ExtractionError, match='several experiments: 1, 3'):
+        read(rows, experiments=EXPERIMENTS_16)

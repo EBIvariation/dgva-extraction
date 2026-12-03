@@ -93,6 +93,8 @@ class VariantRecord:
     placement_id: Optional[int] = None
     vcf_id: Optional[str] = None
     breakend: Optional[Breakend] = None
+    # The merged experiment description of a call (D1, G1...): which calls analysis, and so which VCF, it goes to.
+    experiment_description: Optional[str] = None
 
     def __post_init__(self):
         self.kind = RecordKind(self.kind)

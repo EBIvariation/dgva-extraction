@@ -16,6 +16,9 @@ It applies the rules written down in sprints 1 and 2 (reference/dgva-oracle-sche
   <accession>_2, _3..., and every record carries EVENT=<accession>. A translocation given as its two breakpoints
   becomes a breakend pair, a complex rearrangement one single breakend per breakpoint, and an inversion or CNV given
   as its two breakpoints one record from the first to the second.
+- experiments (ticket 16): each call carries its merged experiment description, which decides its calls analysis
+  and VCF, and its validations as VALIDATION_RESULT=<description ID>:<result>. A call with no experiment, several,
+  one that isn't discovery or genotyping, or a validation by an experiment outside the study fails the study.
 """
 import heapq
 import itertools
@@ -23,6 +26,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, Iterator, List, Optional
 
+from dgva_extraction.experiments import CALLING_TYPES, Descriptions, description_sort_key
 from dgva_extraction.keys import SymbolicAlleles
 from dgva_extraction.record import Breakend, BreakendSide, ConfidenceInterval, RecordKind, VariantRecord, \
     is_so_id, normalise_so_term
@@ -249,13 +253,18 @@ class StudyReader:
     side_list: List[SideListEntry] = field(default_factory=list)
     counts: Counter = field(default_factory=Counter)
     plans: Dict[int, PlacementPlan] = field(default_factory=dict)
+    descriptions: Optional[Descriptions] = None
 
     @property
     def binds(self):
         return {'study': self.study, 'assembly': self.assembly}
 
     def records(self) -> Iterator[VariantRecord]:
-        """Records in database order (chromosome name, start, accession), translocation regions merged in."""
+        """Records in database order (chromosome name, start, accession), translocation regions merged in.
+
+        The study's experiment descriptions are read first: self.descriptions is set when this returns.
+        """
+        self.descriptions = Descriptions.from_rows(self.database.stream('study_experiments', {'study': self.study}))
         self.plans = plan_multi_placements(self.database.stream('multi_placement_variants', self.binds),
                                            self.alleles, self.counts)
         placements = self._placement_records(self.database.stream('study_records', self.binds))
@@ -355,16 +364,62 @@ class StudyReader:
         ci_pos, ci_end = self._confidence_intervals(accession, row)
         parents = self._parents(accession, group)
         info = {}
+        experiment_description = None
         if kind == RecordKind.REGION.value:
             info['REGION_ASSERTION_METHOD'] = row['assertion_method']
+        else:
+            experiment_description = self._call_experiment_description(accession, group)
+            validations = self._validation_results(accession, group)
+            if validations:
+                info['VALIDATION_RESULT'] = validations
         return VariantRecord(
             accession=accession, kind=kind, so_term=row['so_term'], so_id=self._so_id(row),
             chromosome=row['chromosome'], start=int(start), end=int(end),
             outer_start=_as_int(row['outer_start_pos']), inner_start=_as_int(row['inner_start_pos']),
             inner_end=_as_int(row['inner_stop_pos']), outer_end=_as_int(row['outer_stop_pos']),
             ci_pos=ci_pos, ci_end=ci_end, parents=parents, placement_method=row['placement_method'],
-            placement_id=placement_id, info=info,
+            placement_id=placement_id, info=info, experiment_description=experiment_description,
         )
+
+    def _call_experiment_description(self, accession, group):
+        """The merged description of the call's experiment: one discovery or genotyping experiment per call."""
+        experiment_ids = {row['call_experiment_id'] for row in group}
+        if experiment_ids == {None}:
+            raise ExtractionError(f'{accession}: call with no experiment (VARIANT_CALL_EXPERIMENT)')
+        if len(experiment_ids) > 1:
+            raise ExtractionError(f'{accession}: call linked to several experiments: '
+                                  f'{", ".join(str(item) for item in sorted(experiment_ids - {None}))}')
+        experiment_id = experiment_ids.pop()
+        experiment = self.descriptions.experiments.get(experiment_id)
+        if experiment is None:
+            raise ExtractionError(f'{accession}: experiment {experiment_id} is not an experiment of study {self.study}')
+        if experiment.experiment_type not in CALLING_TYPES:
+            raise ExtractionError(f'{accession}: linked to {experiment.experiment_type} experiment {experiment_id}, '
+                                  f'not a discovery or genotyping experiment')
+        description = self.descriptions.description_of[experiment_id]
+        self.counts[f'calls_with_description_{description}'] += 1
+        return description
+
+    def _validation_results(self, accession, group):
+        """VALIDATION_RESULT values, one per distinct validation (experiment and result), in a fixed order.
+
+        Rows repeat per parent and per duplicated CI row, so identical (experiment, result) pairs count once.
+        """
+        pairs = {(row['validation_experiment_id'], row['validation_result']) for row in group
+                 if row['validation_experiment_id'] is not None or row['validation_result'] is not None}
+        values = []
+        for experiment_id, result in pairs:
+            description = self.descriptions.description_of.get(experiment_id)
+            if description is None:
+                raise ExtractionError(f'{accession}: validated by experiment {experiment_id}, which is not an '
+                                      f'experiment of study {self.study}')
+            if not result:
+                raise ExtractionError(f'{accession}: validation by experiment {experiment_id} with no result')
+            values.append((description_sort_key(description), result, description))
+        if values:
+            self.counts['calls_validated'] += 1
+            self.counts['validation_results'] += len(values)
+        return [f'{description}:{result}' for _, result, description in sorted(values)]
 
     def _check_w2(self, accession, kind, row):
         if not row['assembly_known']:

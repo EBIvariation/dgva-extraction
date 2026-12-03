@@ -5,7 +5,7 @@ import pytest
 
 from conftest import vcf_validator_errors
 from dgva_extraction import cli
-from test_reader import FakeDatabase, placement_row
+from test_reader import FakeDatabase, experiment_row, placement_row
 
 
 class FakeSession(FakeDatabase):
@@ -40,8 +40,9 @@ def run_extract(reference_files, tmp_path, monkeypatch):
     config = tmp_path / 'config.yaml'
     config.write_text('DGVA: {host: h, port: 1521, service_name: s, user: u, password: p}\n')
 
-    def run(rows, output_dir, study='estd1'):
-        monkeypatch.setattr(cli, 'connect', lambda args: FakeSession(rows))
+    def run(rows, output_dir, study='estd1', experiments=None):
+        session = FakeSession(rows) if experiments is None else FakeSession(rows, experiments=experiments)
+        monkeypatch.setattr(cli, 'connect', lambda args: session)
         status = cli.main(['--config', str(config), 'extract', '--study', study, '--assembly', 'GCA_TEST.1',
                            '--fasta', fasta, '--assembly-report', report, '--output-dir', str(output_dir)])
         return status, output_dir / f'{study}_GCA_TEST.1'
@@ -104,11 +105,46 @@ def test_extract_fails_the_study_on_a_refused_record(run_extract, tmp_path):
     status, _ = run_extract(rows, tmp_path / 'out')
     assert status == 1
     # Neither file is written, although only a call was refused.
-    assert sorted(path.name for path in (tmp_path / 'out').iterdir()) == ['estd1_GCA_TEST.1.side_list.tsv',
+    assert sorted(path.name for path in (tmp_path / 'out').iterdir()) == ['estd1.experiment_descriptions.tsv',
+                                                                          'estd1_GCA_TEST.1.side_list.tsv',
                                                                           'estd1_GCA_TEST.1.stats.tsv']
     stats = (tmp_path / 'out' / 'estd1_GCA_TEST.1.stats.tsv').read_text()
     assert 'calls\trefused\tunknown_type\t1' in stats
     assert 'essv8' in stats
+
+
+def test_calls_are_split_by_experiment_description(run_extract, tmp_path):
+    experiments = [experiment_row(1), experiment_row(2, platform='Illumina 1M'),
+                   experiment_row(3, experiment_type='Validation', method='PCR', has_calls=0)]
+    rows = sample_study_rows()
+    for row in rows:
+        if row['accession'] == 'essv3':
+            row.update(call_experiment_id=2, validation_experiment_id=3, validation_result='Pass')
+    status, _ = run_extract(rows, tmp_path / 'out', experiments=experiments)
+    assert status == 0
+    out = tmp_path / 'out'
+    d1, d2 = out / 'estd1_GCA_TEST.1_D1.calls.vcf', out / 'estd1_GCA_TEST.1_D2.calls.vcf'
+    assert not (out / 'estd1_GCA_TEST.1.calls.vcf').exists()
+    assert vcf_ids(d1) == ['essv2', 'essv4'] and vcf_ids(d2) == ['essv3']
+    assert '##DGVa_experiment_description=D2' in d2.read_text()
+    assert '##INFO=<ID=VALIDATION_RESULT' in d2.read_text() and 'VALIDATION_RESULT=V1:Pass' in d2.read_text()
+    assert 'VALIDATION_RESULT' not in d1.read_text()
+    stats = (out / 'estd1_GCA_TEST.1.stats.tsv').read_text()
+    assert 'calls_D1\tkind\tcall\t2' in stats and 'calls_D2\tkind\tcall\t1' in stats
+    descriptions = (out / 'estd1.experiment_descriptions.tsv').read_text().splitlines()
+    assert [line.split('\t')[2] for line in descriptions[1:]] == ['D1', 'D2', 'V1']
+    for vcf in (d1, d2):
+        errors = vcf_validator_errors(str(vcf))
+        if errors is None:
+            pytest.skip('vcf_validator is not installed')
+        assert errors == []
+
+
+def test_single_description_keeps_the_plain_calls_file_name(run_extract, tmp_path):
+    status, _ = run_extract(sample_study_rows(), tmp_path / 'out')
+    assert status == 0
+    calls = tmp_path / 'out' / 'estd1_GCA_TEST.1.calls.vcf'
+    assert '##DGVa_experiment_description=D1' in calls.read_text()
 
 
 def placement(placement_id, rank, chromosome, start, stop, method='Submitted genomic', assembly='GCA_1'):
