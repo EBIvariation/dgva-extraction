@@ -39,7 +39,8 @@ The first run failed on the **metadata** only, which says what the sprint 4 meta
   (country and/or sea)`; the missing-value term `not provided` is accepted.
 - The Data Access & Sharing statement must be acknowledged (`statements`), as for any submission.
 - `fileSize` given in the metadata JSON came out empty after eva-sub-cli's formatting step and failed the schema
-  ("must be number"); leaving out `fileSize` and `md5` lets eva-sub-cli compute them. A tool quirk to report.
+  ("must be number"); leaving out `fileSize` and `md5` lets eva-sub-cli compute them. A tool quirk to report. The
+  cause, found in ticket 19, is the symlinked VCFs (section "Metadata JSON").
 
 **Every key of the table** (second run, the same day): the test submission was extended with made-up values for the
 sprint 4 keys (`CN` in INFO and FORMAT, `RUC`/`RUS` on a `<CNV:TR>`, `HGVS`, `CYTOBAND`, `MUTATION_ORDER`,
@@ -247,6 +248,99 @@ Still open with this layout:
 - **eva-sub-cli's manual fallback parser** (`file_utils.py:128`, used only when pysam fails) tests `find('AF=')` as
   a boolean: true when `AF=` is missing, false when `AF` is the first INFO key. Report it to the eva-sub-cli
   maintainers.
+
+## Metadata JSON (sprint 4, ticket 19; decided 2026-12-04)
+
+`dgva-extraction metadata --study <study> --extraction-dir <extract output> --reference-dir <dir> --output-dir
+<submission dir>` writes one eva-sub-cli submission directory per study, all its assemblies together:
+- `metadata.json`;
+- the study's VCFs, hard-linked;
+- each assembly report, symlinked;
+- one FASTA per assembly cut down to the sequences the VCFs use (`<study>_<assembly>.reference.fna`);
+- `vcf_mapping_file.csv`;
+- `<study>.metadata_losses.tsv`: what eva-sub-cli can't hold, input for the DGVa JSON (ticket 21).
+
+It reads the VCFs' `##DGVa_*` header lines and `<study>.samples.tsv` from `extract`, and the database with one query
+per table group (`sql/metadata_*.sql`, each under 0.2 s on `estd214`).
+
+**Project:** a new EVA project for every study.
+- `title`: `<display name> (DGVa study <study>)`, which keeps the 168 display names shorter than 20 characters
+  (`GoNL`) above the schema's minimum.
+- `description`: the study description, then "Migrated from DGVa study <study>, study type <type> (<type
+  description>)."
+- `centre`: the first contact's affiliation.
+- `publications`: `PubMed:<id>`.
+- `links`: `DGVA:<study>`, the study URL (`<url>|DGVa study URL`), and the dbGaP and EGA IDs.
+- The 4 studies with a BioProject (3 `PRJNA`, `PRJEB5829`) keep it as a peer project, not as `projectAccession`:
+  ENA only lets a project's owner add analyses to it.
+- `taxId`: the study's organism. For the 6 studies with several, it is the taxonomy of their assemblies when they
+  share one (`estd118`, `nstd19` → 10090; `nstd8` → 9606). Otherwise it is the taxonomy with the most VCF files
+  (`nstd82` → 9606), and the losses file records it.
+- No hold date: every DGVa hold date is past.
+
+**submitterDetails: the study's DGVa contacts**, the submitter first, then the first, senior and other authors, each
+contact once.
+- `laboratory` and `centre` are the affiliation, since DGVa has no laboratory.
+- Missing values stay empty ("partial contacts", decided 2026-12-04). This affects 15 studies: in 11, contacts lack
+  only the affiliation; `nstd37`, `nstd75` and `nstd102` have no contact with both a last name and an email.
+- The schema requires an address in `email`, so a contact with no email, or with one that isn't an address (3:
+  `GLESSNER.chop.edu`), gets the placeholder `noreply@example.com` (decided 2026-12-04, after `nstd37` failed on
+  empty emails).
+- The losses file lists each gap. `estd235` has no contact at all and fails.
+
+**Analyses:** for each submitted assembly, one regions analysis, plus one calls analysis per calling experiment
+description (ticket 16).
+- Aliases: `<study>_<assembly>_regions` and `<study>_<assembly>_<description>_calls`.
+- `referenceGenome`: the assembly report's GenBank accession (`GCA_000001405.1` for `GCF_000001405.13`).
+- `evidenceType`: `genotype` when the analysis's VCFs have sample columns, otherwise `allele_frequency`.
+- `platform`: the description's platforms, without `Not reported`. `software`: its detection methods.
+- `links`: the experiments' external IDs (`GEO:GSE16896`, `SRA:SRP044331`, `ENA:ERP000687`, `AE:E-MTAB-40`,
+  `dbGaP:…`) and URLs. None is a run accession, so `runAccessions` stays empty.
+- `description`: the DGVa experiment type, description ID, submitter experiment IDs, method, analysis, detection and
+  platform, so nothing of the experiment is lost.
+- **`experimentType`**, from eva-sub-cli's fixed list:
+
+  | DGVa method type (calling descriptions) | `experimentType` | Loses |
+  |---|---|---|
+  | `Sequencing`, analysis `Genotyping` | Genotyping by sequencing | — |
+  | `Sequencing`, any other analysis (read depth, paired-end, split read, assembly, alignment) | Whole genome sequencing | whether it was exome or targeted (DGVa doesn't say) |
+  | `Oligo aCGH`, `SNP array`, `BAC aCGH`, `ROMA` | Genotyping by array | the array type |
+  | `Merging`, `Curated`, `Multiple`, `Not provided` | Curation | — |
+  | `qPCR`, `PCR`, `MLPA`, `FISH`, `Microsatellite genotyping`, `Optical mapping` (no fitting term) | Curation | the method (listed in the losses file) |
+  | several methods that map to different terms | Curation | listed in the losses file |
+  | the regions analysis | Curation | regions aggregate the calls; their experiments are in the calls analyses |
+
+**Samples:** every VCF sample, with `sampleInVCF`. Each is listed in its calls analyses and in every analysis whose
+VCFs have no sample column: the regions, and a study's single calls VCF. eva-sub-cli skips the name check for
+`allele_frequency` analyses but needs at least one sample in each (2026-11-20).
+- **A BioSample accession where one is found** (`dgva_extraction/biosamples.py`). No DGVa sample has
+  `BIOSAMPLE_ACCESSION`, so the lookup goes through `SAMPLE_EXT_LINK`:
+  - `estd215`'s 767 `BioSD` links are used as they are;
+  - Coriell IDs (16,548 samples in 61 studies, about 3,800 IDs: `GM`, `HG`, `NA`…) are looked up in BioSamples. The
+    first choice is the Coriell catalogue record (`cell line` = the GM ID, `INSDC center name` = Coriell: GM12878 →
+    `SAMN00801888`). The second is the 1000 Genomes record (the name in group `GSB-264`, the original `SAME<n>`
+    preferred: HG00096 → `SAME123268`).
+  - Answers are cached in a file. Only public cell-line IDs are sent.
+  - eva-sub-cli doesn't require a collection date or location on BioSamples created before 2023, which covers both
+    sets of records.
+- **Otherwise a new `bioSampleObject`** named `<study>_<sample>`, with:
+  - the ERC000011 fields `collection date` and `geographic location (country and/or sea)` set to `not provided`;
+  - `taxId`, `scientificName` and `species` from the subject, or else from the study;
+  - `sex` (Male/Female; Unknown → `not provided`), `population`, `age`, `cell type`, `karyotype` and `subject id`;
+  - one `<database> ID` per external link (`CORIELL ID`, `JAX ID`, `GEO ID`).
+- **Pseudo-samples** (ticket 17) are `bioSampleObject`s whose `description` says they are not individuals:
+  - a sampleset: "DGVa sampleset <id> of study <study>: a pool of <size> samples, not an individual…", with its name,
+    size, type, sex, population, description and phenotypes;
+  - `<study>_unspecified_samples`: "calls submitted without a sample or a sampleset";
+  - a study with no VCF sample at all gets one study-level `<study>_unspecified_samples` with no `sampleInVCF`,
+    listed in every analysis.
+- Not written, and listed in the losses file: subject phenotypes (`SUBJECT_PHENOTYPE`), and the study's samples that
+  are in no VCF.
+
+**eva-sub-cli quirk (found 2026-12-04):** Nextflow records file sizes under the resolved path (`readlink -f`), so a
+symlinked VCF is never matched to its metadata entry. `fileSize` and `md5` then come out empty and fail the schema
+("must be number"). This was the sprint 3 "fileSize" failure. The VCFs are therefore hard-linked into the
+submission directory. Report it to the eva-sub-cli maintainers.
 
 ## Choices from the gap table (ticket 10, step 2)
 

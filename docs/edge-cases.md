@@ -184,7 +184,7 @@ See `docs/vcf-representation.md`. `genotype.py` and `etc/ploidy.yaml` exist, but
 
 eva-sub-cli (2026-11-20) requires a sample on every analysis: the regions analysis, and the calls of a study with no
 samples or samplesets, must list samples without a VCF column. A study with no sample at all needs a study-level
-pseudo-sample in the metadata (open, ticket 14). Pseudo-samples need `collection date` and `geographic location`
+pseudo-sample in the metadata (done in ticket 19: `<study>_unspecified_samples` with no `sampleInVCF`). Pseudo-samples need `collection date` and `geographic location`
 (`not provided` is accepted).
 
 ### 4b2. Experiments: done (sprint 4, ticket 16, 2026-12-03)
@@ -203,6 +203,27 @@ Decided (ticket 10, point 5):
   one result; 387,617 of them from several descriptions, and 109,238 with mixed results.
 
 Needs `VARIANT_CALL_EXPERIMENT` (one experiment per call), `VARIANT_CALL_VALIDATION`, and the experiment tables.
+
+### 4b3. Metadata JSON: what eva-sub-cli can't hold (sprint 4, ticket 19, 2026-12-04)
+
+`dgva-extraction metadata` writes `<study>.metadata_losses.tsv` (study, section, item, detail) next to
+`metadata.json`. These are the inputs for the DGVa JSON of ticket 21. Rules: `docs/vcf-representation.md`, "Metadata
+JSON".
+
+| Case | Studies | What the metadata does | Ticket 21 |
+|---|---|---|---|
+| No contact at all | `estd235` | `metadata` fails (`MetadataError`) | Needs a contact, or a placeholder agreed with the EVA team |
+| Contacts without a last name, email or affiliation | 15 (`nstd37`, `nstd75`, `nstd102` have no contact with both a last name and an email) | Kept, with empty names and affiliations ("partial contacts"); a missing email becomes `noreply@example.com`, which the schema's email format requires; listed | Keep the DGVa contacts as they are |
+| Email that isn't an address | 3 (`GLESSNER.chop.edu`) | `noreply@example.com`; listed | Keep the submitted value |
+| Several study organisms | `estd118`, `nstd115`, `nstd144`, `nstd8`, `nstd82`, `nstd19` | One project `taxId`: the assemblies' shared taxonomy, or the one with the most VCF files; listed | All organisms |
+| Study type and its description | all | Written in the project description only | The study type |
+| Hold date | all (all past) | Not written | The original hold date |
+| `experimentType` of methods with no fitting term (qPCR, PCR, MLPA, FISH, optical mapping…) and of mixed methods | many | `Curation`; listed. The method is in the analysis description | The DGVa method, analysis and detection method |
+| Regions analysis `experimentType` | all | `Curation`; listed | — |
+| Subject phenotypes (`SUBJECT_PHENOTYPE`) | studies with phenotypes | Not written; listed | The subject phenotypes |
+| DGVa samples in no VCF (no calls) | e.g. `nstd133` | Not written; listed | The samples |
+| RefSeq-only assemblies (section 1e) | 101 studies | Their VCFs are left out of the metadata; listed. A study with only such assemblies fails | Decision deferred |
+| Sample with no BioSample found (no `BioSD` link, Coriell ID not found or ambiguous) | most | A new `bioSampleObject`, ERC000011 `collection date` and `geographic location` set to `not provided` | — |
 
 ### 4c. Fields the GVF already carries, which no ticket covers
 

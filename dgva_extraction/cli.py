@@ -4,9 +4,11 @@ Every command that reads the database runs only with the SELECT-only account: th
 session holds any write privilege (see dgva_extraction.database).
 """
 import argparse
+import glob
 import logging
 import os
 import resource
+import shutil
 import sys
 import time
 
@@ -19,7 +21,10 @@ from dgva_extraction.keys import SymbolicAlleles
 from dgva_extraction.record import is_so_id
 from dgva_extraction.reader import ExtractionError, StudyReader, placement_class, study_side_list, \
     write_side_list
+from dgva_extraction.biosamples import BioSampleLookup
 from dgva_extraction.genotype import GenotypeError, PloidyMap
+from dgva_extraction.metadata import Assembly, Loss, MetadataBuilder, MetadataError, RefSeqOnlyAssembly, \
+    StudyMetadataRows, read_sample_links, study_vcfs, write_json, write_losses, write_reference_subset
 from dgva_extraction.reference import FastaReference, Genome, ReferenceLookupError
 from dgva_extraction.samples import CopyNumberError, SampleError, SampleRouter, StudySamples, VcfSample, \
     file_name_part, parse_copy_number
@@ -480,6 +485,83 @@ def extract(args):
     return status
 
 
+def reference_files(reference_dir, assembly):
+    """The FASTA and assembly report of an assembly in <reference_dir>/<assembly>/ (the layout of the sample runs)."""
+    directory = os.path.join(reference_dir, assembly)
+    fastas = sorted(glob.glob(os.path.join(directory, '*.fna')) + glob.glob(os.path.join(directory, '*.fa')) +
+                    glob.glob(os.path.join(directory, '*.fasta')))
+    reports = sorted(glob.glob(os.path.join(directory, '*_assembly_report.txt')))
+    if not fastas or not reports:
+        raise MetadataError(f'{directory} needs an uncompressed FASTA and an *_assembly_report.txt')
+    return fastas[0], reports[0]
+
+
+def _link(source, directory, hard=False):
+    """Link a file into the submission directory. VCFs get a hard link (a copy across file systems): eva-sub-cli
+    records file sizes under the resolved path (readlink -f) and then can't match a symlinked VCF to its metadata
+    entry, so fileSize and md5 come out empty and fail the schema (found 2026-12-04)."""
+    target = os.path.join(directory, os.path.basename(source))
+    if os.path.lexists(target):
+        os.remove(target)
+    if not hard:
+        os.symlink(os.path.abspath(source), target)
+        return target
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copyfile(source, target)
+    return target
+
+
+def metadata(args):
+    """Write the eva-sub-cli submission directory of a study (ticket 19): the metadata JSON, links to its VCFs and
+    assembly reports, and a FASTA cut down to the sequences the VCFs use."""
+    os.makedirs(args.output_dir, exist_ok=True)
+    files = study_vcfs(args.study, args.extraction_dir)
+    sample_links = read_sample_links(os.path.join(args.extraction_dir, f'{args.study}.samples.tsv'))
+    assemblies, reference_fasta, mapping, left_out = {}, {}, ['vcf,fasta,report'], []
+    for accession in sorted({vcf.assembly for vcf in files}):
+        fasta, report = reference_files(args.reference_dir, accession)
+        try:
+            assemblies[accession] = Assembly.from_report(accession, report, fasta)
+        except RefSeqOnlyAssembly:
+            count = sum(1 for vcf in files if vcf.assembly == accession)
+            left_out.append(Loss('analysis', accession, f'RefSeq-only assembly (no GCA): its {count} VCF(s) are left '
+                                                        f'out; how to submit them is an open decision'))
+            logger.warning('%s: %s has no GenBank accession; its %s VCF(s) are left out', args.study, accession,
+                           count)
+            continue
+        subset = os.path.join(args.output_dir, f'{args.study}_{accession}.reference.fna')
+        chromosomes = set().union(*(vcf.chromosomes for vcf in files if vcf.assembly == accession))
+        missing = write_reference_subset(fasta, chromosomes, subset)
+        if missing:
+            raise MetadataError(f'{args.study} {accession}: VCF sequences not in {fasta}: {", ".join(missing)}')
+        reference_fasta[accession] = os.path.basename(subset)
+        report_link = _link(report, args.output_dir)
+        for vcf in files:
+            if vcf.assembly == accession:
+                mapping.append(f'{_link(vcf.path, args.output_dir, hard=True)},{subset},{report_link}')
+    files = [vcf for vcf in files if vcf.assembly in assemblies]
+    if not files:
+        raise MetadataError(f'{args.study}: every assembly is RefSeq-only; nothing eva-sub-cli can validate')
+    lookup = BioSampleLookup(args.biosamples_cache, enabled=not args.no_biosamples_lookup)
+    with connect(args) as database:
+        rows = StudyMetadataRows.read(database, args.study)
+    builder = MetadataBuilder(args.study, rows, files, assemblies, sample_links, lookup, reference_fasta)
+    document = builder.build()
+    builder.losses[:0] = left_out
+    write_json(os.path.join(args.output_dir, 'metadata.json'), document)
+    write_losses(os.path.join(args.output_dir, f'{args.study}.metadata_losses.tsv'), args.study, builder.losses)
+    with open(os.path.join(args.output_dir, 'vcf_mapping_file.csv'), 'w') as handle:
+        handle.write('\n'.join(mapping) + '\n')
+    samples = document['sample']
+    accessioned = sum(1 for sample in samples if 'bioSampleAccession' in sample)
+    print(f'{args.study}: {len(document["analysis"])} analyses, {len(document["files"])} files, {len(samples)} samples '
+          f'({accessioned} with a BioSample accession); {len(builder.losses)} losses listed. '
+          f'Submission directory: {args.output_dir}')
+    return 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog='dgva-extraction', description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -522,12 +604,24 @@ def build_parser():
     command.add_argument('--fasta', required=True, help='Uncompressed FASTA of the assembly (indexed if needed)')
     command.add_argument('--assembly-report', help='NCBI assembly report: contig order and name aliases')
     command.add_argument('--output-dir', required=True)
+
+    command = commands.add_parser('metadata', help='Write the eva-sub-cli metadata JSON and submission directory of '
+                                                   'one study, from the files extract wrote')
+    command.add_argument('--study', required=True)
+    command.add_argument('--extraction-dir', required=True, help='Where extract wrote the study\'s VCFs')
+    command.add_argument('--reference-dir', required=True,
+                         help='Holds <assembly>/ with the FASTA and *_assembly_report.txt of each assembly')
+    command.add_argument('--output-dir', required=True, help='The submission directory to write')
+    command.add_argument('--biosamples-cache', default=os.path.expanduser('~/.dgva_extraction_biosamples.tsv'),
+                         help='Answers of the BioSamples lookups of Coriell IDs, reused between runs')
+    command.add_argument('--no-biosamples-lookup', action='store_true',
+                         help='Don\'t query BioSamples: Coriell samples get a new bioSampleObject')
     return parser
 
 
 COMMANDS = {'check-privileges': check_privileges, 'list-studies': list_studies, 'check-types': check_types,
             'side-list': side_list, 'duplicate-placements': duplicate_placements, 'checks': run_checks,
-            'extract': extract}
+            'extract': extract, 'metadata': metadata}
 
 
 def main(argv=None):
