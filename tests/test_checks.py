@@ -149,6 +149,7 @@ def test_samples_step_counts_per_sample_vcfs_and_reports_name_clashes(tmp_path, 
     assert '**Calls with several samples:** 1 in 1 studies (at most 2 samples on one call).' in summary
     assert "estd2: sample 1 and sample 2 have the same name, 'X'" in summary
     assert "**Copy numbers that are not a number** (the study fails until decided): 4 calls in 2 studies" in summary
-    assert "'5-6' (2)" in summary and "'5,6'" not in summary
+    assert "Allele-specific copy numbers (one value per copy" in summary and "'5,6' (1)" in summary
     rows = (output / 'samples_per_study.tsv').read_text().splitlines()
-    assert len(rows) == 3 and rows[0].endswith('sample_problem\tcalls_with_copy_number_not_a_number')
+    assert len(rows) == 3 and rows[0].endswith(
+        'sample_problem\tcalls_with_allele_specific_copy_number\tcalls_with_copy_number_not_a_number')

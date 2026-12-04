@@ -270,20 +270,26 @@ def _check_samples(database, args, context):
             row['vcfs_per_calls_analysis'] = ''
             row['sample_problem'] = str(error)
         values = list(database.stream('check_copy_number_values', {'study': study}))
-        not_numbers = []
+        calls_per_kind = {'allele_specific': 0, 'not_a_number': 0}
         for value_row in values:
             try:
-                parse_copy_number(study, value_row['copy_number'])
+                _, per_allele = parse_copy_number(study, value_row['copy_number'])
+                kind = 'allele_specific' if per_allele else None
             except CopyNumberError:
-                not_numbers.append(value_row)
-                copy_number_rows.append(value_row)
-        row['calls_with_copy_number_not_a_number'] = sum(int(item['calls']) for item in not_numbers)
+                kind = 'not_a_number'
+            if kind:
+                calls_per_kind[kind] += int(value_row['calls'])
+                copy_number_rows.append(dict(value_row, copy_number_kind=kind))
+        row['calls_with_allele_specific_copy_number'] = calls_per_kind['allele_specific']
+        row['calls_with_copy_number_not_a_number'] = calls_per_kind['not_a_number']
         rows.append(row)
         logger.info(f'samples: {study} ({number}/{len(studies)}), {time.time() - started:.1f} s')
     columns = list(rows[0]) if rows else ['study_accession']
     write_rows(os.path.join(args.output_dir, 'samples_per_study.tsv'), columns, rows)
-    write_rows(os.path.join(args.output_dir, 'copy_numbers_not_numbers.tsv'),
-               ['study_accession', 'copy_number', 'calls'], copy_number_rows)
+    # Every copy number that isn't one number: allele-specific ('2,3', written as <CNV> alleles, VCF 4.4 section 5.6)
+    # or not a number (the study fails).
+    write_rows(os.path.join(args.output_dir, 'copy_numbers_not_one_number.tsv'),
+               ['study_accession', 'copy_number', 'copy_number_kind', 'calls'], copy_number_rows)
     return checks.samples_summary(rows, copy_number_rows)
 
 

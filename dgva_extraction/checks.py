@@ -125,9 +125,13 @@ def samples_summary(rows: List[dict], copy_number_rows: List[dict] = ()):
     several = [row for row in rows if number(row, 'calls_with_several_samples')]
     max_samples = max((number(row, 'max_samples_per_call') for row in rows), default=0)
     problems = '; '.join(row['sample_problem'] for row in rows if row.get('sample_problem')) or 'none'
-    copy_number_studies = sorted({row['study_accession'] for row in copy_number_rows})
-    copy_number_examples = ', '.join(f'{row["copy_number"]!r} ({row["calls"]})' for row in
-                                     sorted(copy_number_rows, key=lambda row: -int(row['calls']))[:8])
+    def copy_number_line(kind, title):
+        kind_rows = [row for row in copy_number_rows if row.get('copy_number_kind', 'not_a_number') == kind]
+        studies = sorted({row['study_accession'] for row in kind_rows})
+        examples = ', '.join(f'{row["copy_number"]!r} ({row["calls"]})' for row in
+                             sorted(kind_rows, key=lambda row: -int(row['calls']))[:8])
+        return (f'{title}: {sum(int(row["calls"]) for row in kind_rows)} calls in {len(studies)} studies '
+                f'({", ".join(studies[:10]) or "none"}); most common: {examples or "none"}.')
     return [
         f'- {len(rows)} studies with calls; {total("calls")} calls: {total("calls_with_sample")} with a sample, '
         f'{total("calls_with_sampleset_only")} with a sampleset only, {total("calls_with_both")} with both, '
@@ -144,7 +148,7 @@ def samples_summary(rows: List[dict], copy_number_rows: List[dict] = ()):
         f'- Calls with a zygosity: {total("calls_with_zygosity")}; with a copy number: '
         f'{total("calls_with_copy_number")}.',
         f'- **Studies whose samples fail (name clash, unnamed link):** {problems}.',
-        f'- **Copy numbers that are not a number** (the study fails until decided): '
-        f'{sum(int(row["calls"]) for row in copy_number_rows)} calls in {len(copy_number_studies)} studies '
-        f'({", ".join(copy_number_studies[:10]) or "none"}); most common: {copy_number_examples or "none"}.',
+        copy_number_line('allele_specific', '- Allele-specific copy numbers (one value per copy, written as <CNV> '
+                                            'alleles, VCF 4.4 section 5.6)'),
+        copy_number_line('not_a_number', '- **Copy numbers that are not a number** (the study fails until decided)'),
     ]
