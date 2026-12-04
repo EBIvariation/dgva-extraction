@@ -675,3 +675,84 @@ def test_confidence_intervals_have_one_pair_per_cnv_allele(builder):
     single = info_dict(builder.build(call('essv2', 'copy_number_gain', '1', 101, 130,
                                           ci_pos=ConfidenceInterval(-5, 5))).text().split('\t')[7])
     assert single['CIPOS'] == '-5,5'
+
+
+# --- Submitted sequences and repeats (ticket 18) ---
+
+def test_deletion_whose_sequence_is_the_reference_is_a_sequence_allele(builder):
+    # CHR1 62-70 is TTGCATGCA; the base before, at 61, is the IUPAC code R, written A (normalise_reference).
+    line = builder.build(call('essv1', 'deletion', '1', 62, 70, submitted_sequence='ttgcatgca'))
+    assert (line.pos, line.ref, line.alt, line.symbolic_allele) == (61, 'ATTGCATGCA', 'A', None)
+    info = info_dict(line.text().split('\t')[7])
+    assert 'SUBMITTED_SEQUENCE' not in info and 'SVLEN' not in info
+    assert line.submitted_sequence_written_as == 'deleted_sequence_allele'
+
+
+def test_deleted_sequence_at_position_one_is_padded_after(builder):
+    line = builder.build(call('essv1', 'deletion', '1', 1, 4, submitted_sequence='ACGT'))
+    assert (line.pos, line.ref, line.alt) == (1, 'ACGTA', 'A')
+
+
+@pytest.mark.parametrize('so_term, start, end, sequence, kwargs', [
+    ('deletion', 62, 70, 'TTGCATGCC', {}),                                    # differs from the reference
+    ('deletion', 62, 70, 'TGCATGCA', {}),                                     # shifted by one base
+    ('deletion', 62, 70, 'TTGCATGCA', {'ci_pos': ConfidenceInterval(-5, 5)}),  # imprecise
+    ('deletion', 62, 70, 'TTG-ATGCA', {}),                                    # not bases
+    ('insertion', 62, 62, 'GGG', {}),                                          # insertions are never verified
+    ('copy_number_gain', 62, 70, 'TTGCATGCA', {}),                            # not a deletion type
+])
+def test_unverified_sequences_go_to_submitted_sequence(builder, so_term, start, end, sequence, kwargs):
+    line = builder.build(call('essv1', so_term, '1', start, end, submitted_sequence=sequence, **kwargs))
+    assert line.alt.startswith('<')
+    assert info_dict(line.text().split('\t')[7])['SUBMITTED_SEQUENCE'] == sequence
+    assert line.submitted_sequence_written_as == 'submitted_sequence_info'
+
+
+def test_submitted_sequence_on_a_breakend_is_kept_in_info(builder):
+    record = call('essv1', 'interchromosomal_translocation', '1', 62, 62, submitted_sequence='TTTAAA',
+                  breakend=Breakend(BreakendSide.LEFT, '2', 10, BreakendSide.RIGHT))
+    line = builder.build(record)
+    assert '[' in line.alt and info_dict(line.text().split('\t')[7])['SUBMITTED_SEQUENCE'] == 'TTTAAA'
+
+
+def test_odd_submitted_sequence_is_percent_encoded(builder):
+    line = builder.build(call('essv1', 'insertion', '1', 62, 62, submitted_sequence='at(poly:t)n;x=1'))
+    assert info_dict(line.text().split('\t')[7])['SUBMITTED_SEQUENCE'] == 'at(poly:t)n%3Bx%3D1'
+
+
+def test_repeat_counts_are_one_cnv_tr_allele_each(builder, tmp_path):
+    record = region('esv1', 'short_tandem_repeat', '1', 71, 90, repeat_unit='GGCCAATTGG',
+                    allele_repeat_counts=(1.5, 2, 3))
+    line = builder.build(record)
+    assert line.alt == '<CNV:TR>,<CNV:TR>,<CNV:TR>'
+    info = info_dict(line.text().split('\t')[7])
+    assert (info['RUC'], info['RUS'], info['SVLEN'], info['AF']) == (
+        '1.5,2,3', 'GGCCAATTGG,GGCCAATTGG,GGCCAATTGG', '20,20,20', '.,.,.')
+    path = tmp_path / 'tr.vcf'
+    with StudyVcfWriter(str(path), builder, reference_name='GCA_TEST.1') as writer:
+        writer.write(record)
+        writer.finish()
+    errors = vcf_validator_errors(str(path))
+    if errors is not None:
+        assert [error for error in errors if not error.endswith('(warning)')] == []
+
+
+def test_repeat_count_without_unit_is_refused(builder):
+    with pytest.raises(RecordError, match='needs RUS or RUL'):
+        builder.build(region('esv1', 'short_tandem_repeat', '1', 71, 90, allele_repeat_counts=(2,)))
+
+
+def test_repeat_counts_on_another_type_are_refused(builder):
+    with pytest.raises(RecordError, match='repeat counts on a deletion record'):
+        builder.build(call('essv1', 'deletion', '1', 71, 90, repeat_unit='A', allele_repeat_counts=(2,)))
+
+
+def test_statistics_count_how_sequences_were_written(builder, tmp_path):
+    path = tmp_path / 'seq.vcf'
+    with StudyVcfWriter(str(path), builder, reference_name='GCA_TEST.1') as writer:
+        writer.write(call('essv1', 'deletion', '1', 62, 70, submitted_sequence='TTGCATGCA'))
+        writer.write(call('essv2', 'insertion', '1', 80, 80, submitted_sequence='GG'))
+        writer.finish()
+    rows = writer.statistics.rows()
+    assert ('submitted_sequence', 'deleted_sequence_allele', 1) in rows
+    assert ('submitted_sequence', 'submitted_sequence_info', 1) in rows

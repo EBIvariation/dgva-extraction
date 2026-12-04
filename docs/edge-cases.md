@@ -26,11 +26,11 @@ How the code treats a case today:
 |---|---|---|---|
 | `no_symbolic_allele` | A type whose allele is `null` in `etc/symbolic_alleles.yaml` | None since 2026-11-20: every type in the table has an allele | A guard, for a type added without a decision |
 | `unknown_type` | A type not in `etc/symbolic_alleles.yaml` | `complex chromosomal rearrangement` was missing until 2026-11-20 | Run `dgva-extraction check-types` over the whole database, and add every type in use |
-| `missing_repeat_unit` | `<CNV:TR>` (short tandem repeat) with no `RUS` or `RUL` | Any tandem repeat until the repeat fields are read (sprint 4). `nstd128` has motifs on its regions only. | Read the motifs (sprint 4). Then decide what to do with calls that have a count but no motif. |
-| `repeat_key_without_tandem_repeat` | A repeat count on a record that isn't `<CNV:TR>` | `nstd128` calls (4.4 M) if their type isn't a tandem repeat: type not checked | Check `nstd128`'s types when the repeat fields are read (sprint 4) |
-| `sequence_not_allele` | A submitted sequence with characters other than A, C, G, T, N | Sequences aren't read yet (sprint 4) | Write it in `SUBMITTED_SEQUENCE` instead |
-| `alt_equals_ref` | A submitted sequence equal to the reference | Sequences aren't read yet | Decide: drop the sequence, or write it in `SUBMITTED_SEQUENCE` |
-| `imprecise_with_sequence` | A sequence-resolved allele with non-zero confidence intervals | Sequences aren't read yet | Decide: symbolic allele with `SUBMITTED_SEQUENCE`, or sequence without the intervals |
+| `missing_repeat_unit` | `<CNV:TR>` (short tandem repeat) with no `RUS` or `RUL` | None since ticket 18 (2026-12-04): `nstd128`'s call counts carry their unit (`[AAAC]10`) and its regions have a motif. A guard for a bare count. | Look at the case |
+| `repeat_key_without_tandem_repeat` | A repeat count on a record that isn't `<CNV:TR>` | None: every `nstd128` call is a `short tandem repeat` (checked 2026-12-04) | Look at the case |
+| `sequence_not_allele` | An ALT sequence with characters other than A, C, G, T, N | A guard since ticket 18: submitted sequences that aren't bases go to `SUBMITTED_SEQUENCE` (`estd22`'s `-`, `nstd124`'s `(poly:t)n`) | Look at the case |
+| `alt_equals_ref` | An ALT sequence equal to the reference | A guard since ticket 18: a submitted sequence equal to the reference is a deletion's deleted bases, written as such (decided 2026-12-04) | Look at the case |
+| `imprecise_with_sequence` | A sequence-resolved allele with non-zero confidence intervals | A guard since ticket 18: an imprecise deletion keeps `<DEL>` and its sequence goes to `SUBMITTED_SEQUENCE` (decided 2026-12-04) | Look at the case |
 | `unknown_chromosome` | A chromosome or contig name that matches neither the FASTA nor the assembly report | Not seen yet with a full FASTA. Includes `Submitted artifact` placements on unplaced contigs (45,964), whose names are untested. | The assembly FASTA and report for each assembly (pipeline, plan step 5.1); check contig names on an artifact study |
 | `outside_contig` | A position beyond the end of its sequence | Not seen yet. Possible with the GRCh37.p9/p13 naming mix-up. | Check against the right assembly version |
 | `invalid_coordinates` | End before start (not an insertion), or start below 1 | Not seen yet | Look at the case |
@@ -88,6 +88,7 @@ these files would not pass EVA validation as they are. eva-sub-cli (2026-11-25) 
 |---|---|---|
 | One rearrangement found in several samples: identical breakend records for different calls (one per sample) | `estd236` calls: 11 pairs (samples 1001/1002, 1959/1960, 256/286); `nstd133` calls: 1 pair (DGAP283/ROC6) | The per-sample VCFs agreed under ticket 10 (sprint 4) put each call in its own sample's file |
 | The same translocation submitted twice in one sample, once from each side | `nstd106` calls: `nssv4024443` and `nssv4025978` (sample KWS2, region `nsv1158485`, t(5;18)) | None in the writer: a DGVa data duplicate. Decide whether to write one, or report it |
+| The same deletion submitted twice in one sample at positions shifted along a repeat (`CAT`>`C` at p, `ATA`>`A` at p + 1). Since ticket 18 (2026-12-04) reference-verified deletions are written with their bases, and vcf_validator normalises them into one variant; as `<DEL>` they were apart | `nstd6` calls (NCBI35): 297, 967 and 110 errors in the three per-sample files | Accepted for now (decided 2026-12-04). Option for later: normalise the two calls and merge them into one record, with both accessions in the ID column |
 | Two single breakends on either side of one break (`T.` at p, `.C` at p + 1, complex rearrangements) | `nstd133` regions: 79 pairs | None needed in the VCF, which is valid VCF 4.4: vcf_validator strips the base from both and compares `.` at p + 1 with `.` at p + 1. A vcf-validator fix |
 
 ## 1e. Written and valid, but not submittable through eva-sub-cli as it is (found 2026-11-24, ticket 13)
@@ -135,6 +136,10 @@ section 1d. Not run on NCBI35/36: see section 1e.
 | A parent region in another study | 0 | `_parents()` |
 | A call with no experiment, with several, with one outside its study, or with one that is neither discovery nor genotyping (ticket 16) | not counted per call; the off-hours check found no calls on an unknown experiment | `_call_experiment_description()` |
 | A validation by an experiment outside the study, or with no result (ticket 16) | not counted | `_validation_results()` |
+| Allele frequencies of one call that disagree. `ALLELE_FREQUENCY` has no primary key: 2 or 3 identical rows per call in 4 studies (ticket 18) | 0 (2026-12-04) | `_gap_info()` |
+| A mutation order both in the call's regions and on its placement, or two orders for one region (ticket 18) | not counted; `estd192` only has either | `_mutation_order()` |
+| A repeat count that is neither `[unit]count` nor a number; region counts that aren't numbers; a motif with no count (ticket 18) | 0 on 2026-12-04: all call counts are `[unit]count` (3,066,107) or `[unit]count (ref)` (1,328,521) | `_repeats()` |
+| A region with two reference calls that disagree, a reference count that isn't `[unit]count (ref)`, or one that isn't among the region's counts (ticket 18) | not counted | `_region_reference_count()` |
 
 ## 3. Not written; on the side list
 
@@ -146,6 +151,8 @@ section 1d. Not run on NCBI35/36: see section 1e.
 | `duplicate_placement` | Identical placements of one accession, written once | `estd208`: 169 variants × 5 placements: 161 on NCBI36 (805 placements), 8 on GRCh37 (40). Checked 2026-11-23: NCBI36 161 written, 644 listed; GRCh37 8 written, 32 listed; both match dbVar | Nothing: listed so that the dropped copies are visible |
 | `positioned_from_calls` | A translocation region with no placement of its own, positioned from its first supporting call. It is listed so that the derived position is visible. | `nstd83`: 10 regions | Written as `<TRA>` (section 1b); `BND` will need both calls' positions |
 | `merged_breakpoint` | The second breakpoint of an inversion or CNV given as two single-base placements on one chromosome: written as the end of the record of the first | 140 variants in `nstd133` | Nothing: listed so that the merge is visible |
+| `reference_allele_call` | An STR call that is its region's reference allele, `[ATT]8 (ref)`. As in the submitter's lobSTR VCFs, the reference count is not an ALT allele: the region writes it as `REFERENCE_REPEAT_COUNT` and leaves it out of its `<CNV:TR>` alleles (decided 2026-12-04, ticket 18). dbVar's GVF writes these calls as ordinary calls, told apart only by the alias (`chr11_32049_ref`) | `nstd128`: 1,328,521 calls, one per region | Nothing |
+| `reference_allele_only` | An STR region whose only repeat count is the reference one: no variant allele | `nstd128`: not counted yet | Nothing |
 | (study side list) `withdrawn`, `remapped_only`, `no_position_only`, `no_placement` | Variants in no VCF | 101,575 withdrawn; 976 remapped-only (`nstd35`); 751 with no position only; 112 with no placement (`estd180`, `nstd83`) | Nothing: the DGVa JSON lists them (sprint 4). The remapped placements go to the remappings file (D3). |
 
 ## 4. Not read: silent losses until they are added

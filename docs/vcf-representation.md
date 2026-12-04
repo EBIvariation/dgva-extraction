@@ -75,6 +75,7 @@ long, descriptive name; no key for a value encoded elsewhere. `etc/vcf_keys.yaml
 | `CN` | INFO | A | Float | yes | copy number (incl. the `estd214`/`estd219` load tables) | 4 |
 | `AF` | INFO | A | Float | yes | allele frequency (incl. the `estd219` load table); `.` on every line of a VCF with no samples | 3 |
 | `RUC`, `RUS` | INFO | A, . | Float, String | yes | repeat counts and motifs (`nstd128`) | 4 |
+| `REFERENCE_REPEAT_COUNT` | INFO | 1 | Float | no | the region's reference repeat count, left out of its ALT alleles (`nstd128`) | 4 |
 | `HGVS`, `CYTOBAND` | INFO | ., 1 | String | no | `VARIANT_PLACEMENT_HGVS`, `VARIANT_PLACEMENT_CYTOBAND` | 4 |
 | `MUTATION_ORDER` | INFO | . | Integer | no | `VAR_PLAC_MUTATION_ORDER` (369 rows) | 4 |
 | `PLACEMENT_ALT_STATUS` | INFO | 1 | String | no | `VARIANT_PLACEMENT_ALT_STATUS` (`nstd19` only); not a repeat of the rank (point 5) | 4 |
@@ -257,6 +258,63 @@ Decided with the key names (point 5 below, 2026-11-20).
 | `PLACEMENTS` always, or only when not `Single` (row 116) | **Dropped** (point 5): `EVENT` and the record IDs show the variants with several placements. |
 | `SUBMITTED_VARIANT_TYPE` (rows 86, 108) | Only where it differs from the Exchange type beyond case and `_`/`-` |
 | Placement method | Per line for non-default methods; the study default in the metadata; a header line for the null-method studies (rule 5) |
+
+### Implemented in sprint 4, ticket 18 (2026-12-04)
+
+Profiled on the whole database on 2026-12-04 before deciding (ad hoc read-only queries; the per-study counts come from
+`dgva-extraction checks --step gaps`).
+
+- **Per placement:** `HGVS` (`VARIANT_PLACEMENT_HGVS`), `PLACEMENT_RANK` (now on every record, not only variants
+  with several placements), `CYTOBAND` (`nstd40`, `nstd41` only), `PLACEMENT_ALT_STATUS` (`nstd19` only).
+- **`MUTATION_ORDER`** (`estd192` only):
+  - on a call, its order within each parent region (`LINKED_VARIANT_MUTATION_ORDER`), one value per region in the
+    order of `PARENT_REGION_ACCESSION`, `.` where a region gives none;
+  - on a region placement, the placement's own order (`VAR_PLAC_MUTATION_ORDER`). That table also names the call
+    the placement mirrors; the call accession is not written. Both on one record fails the study.
+- **`SUBMITTED_VARIANT_TYPE`:** written when the submitted type differs from DGVa's beyond case, spaces, `_` and
+  `-`. Most differences are real: `alu insertion` submitted as `mobile element insertion` (2.2 M calls), a
+  `copy number variation` region submitted as `Deletion` (1.2 M).
+- **`AF`** (`ALLELE_FREQUENCY`, 5 studies): the table has no primary key and no index, and holds every value 2 or 3
+  times (`nstd126`, `nstd134`, `nstd137`, `nstd144`; always the same value). It is read once per study
+  (`study_allele_frequencies.sql`), one value per call; two different values fail the study. A per-row lookup scanned
+  the table and made `nstd37`'s query 2.5 times slower.
+- **Sequences (`VARIANT_CALL_SEQUENCE`, decided 2026-12-04).** What a sequence holds depends on the type and the
+  study. In a sample of 300 compared with the reference:
+  - deletions hold the deleted bases, placed exactly on start..end (`nstd6`, `nstd90`) or shifted by a base with a
+    span that doesn't match (`estd194`, `estd199`);
+  - insertions and indels hold the inserted bases, before or after `start`, sometimes with an anchor base
+    (`estd214`), which the reference can't confirm;
+  - translocations hold junction sequence; tandem repeats the repeat allele; `estd219`'s 1.7 M rows are empty.
+
+  So a sequence becomes an allele only when it can be verified: a deletion type (`<DEL>` and its subtypes), precise,
+  with one ALT allele, whose sequence (A, C, G, T, N, any case) equals the reference from start to end. It is written
+  `REF` = padding base + deleted bases, `ALT` = padding base (the following base at position 1), with no `END` or
+  `SVLEN`. Every other sequence keeps the symbolic allele and goes, as submitted, to `SUBMITTED_SEQUENCE`
+  (percent-encoded where VCF needs it). The statistics count each way (`submitted_sequence` rows).
+  This settles three refusals of section 1 of `edge-cases.md`: `sequence_not_allele`, `alt_equals_ref` and
+  `imprecise_with_sequence` can't occur for a submitted sequence; they stay as guards for `sequence`, an ALT allele
+  set in code.
+- **Tandem repeats (`nstd128` only, decided 2026-12-04).**
+  - Calls (4.4 M): the count carries its unit, `[AAAC]10`, so `RUS=AAAC;RUC=10` on `<CNV:TR>`. A bare number gives
+    `RUC` with no unit, which the writer refuses (`missing_repeat_unit`); none in the database.
+  - Regions (1.3 M): a motif and a list of counts (`10,11,8,9`, the counts seen in the region's calls), written as
+    one `<CNV:TR>` allele per distinct count, sorted: `<CNV:TR>,<CNV:TR>,<CNV:TR>,<CNV:TR>` with `RUC=8,9,10,11`,
+    `RUS` the motif once per allele, and `SVLEN`, `AF`, `CIPOS`, `CIEND` per allele.
+  - Counts can be partial units (`0.5`, `0.16667`): `RUC` is a Float.
+  - **The reference count is not an ALT allele (decided 2026-12-04).** One call per region (1,328,521) is the
+    region's reference count, written `[ATT]8 (ref)`. As in the submitter's lobSTR VCFs on dbVar's FTP
+    (`by_study/genotype/nstd128/`, where the reference count is INFO `REF=12.0` and only the other counts are ALT
+    alleles):
+    - the `(ref)` call goes to the side list (`reference_allele_call`);
+    - the region leaves the reference count out of its alleles and writes it as `REFERENCE_REPEAT_COUNT`:
+      `10,11,8,9` with `[ATT]8 (ref)` gives `RUC=9,10,11;REFERENCE_REPEAT_COUNT=8`;
+    - a region whose only count is the reference one has no variant allele: side list (`reference_allele_only`).
+
+    dbVar's GVF writes the `(ref)` calls as ordinary calls, told apart only by the submitter alias
+    (`chr11_32049_ref`), and shows no counts.
+  - Every `nstd128` call is a `short tandem repeat`, so `repeat_key_without_tandem_repeat` can't occur there.
+  - A count that is neither `[unit]count` nor a number, a region count that isn't a number, or a motif with no
+    count fails the study.
 
 ## Decisions on the representation
 

@@ -25,6 +25,7 @@ It applies the rules written down in sprints 1 and 2 (reference/dgva-oracle-sche
 """
 import heapq
 import itertools
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, Iterator, List, Optional
@@ -48,7 +49,14 @@ PLACEMENT_COLUMNS = (
     'outer_start_pos', 'inner_start_pos', 'inner_stop_pos', 'outer_stop_pos', 'ci_start_minus', 'ci_start_plus',
     'ci_stop_minus', 'ci_stop_plus', 'ciposleft', 'ciposright', 'ciendleft', 'ciendright', 'sample_links',
     'sample_name', 'sampleset_links', 'sampleset_name', 'zygosity', 'zygosity_max', 'copy_number', 'copy_number_max',
+    'submitted_type', 'hgvs_name', 'placement_rank', 'cytoband', 'alt_status', 'placement_mutation_order',
+    'call_sequence', 'call_repeat_count', 'region_repeat_counts', 'region_repeat_motif',
+    'region_reference_repeat_count', 'region_reference_repeat_count_max',
 )
+# nstd128's call repeat counts carry their unit: '[AAAC]10', '[AAAAAC]0.5' (ticket 18). One call per region is the
+# reference count, marked '[ATT]8 (ref)': as in the submitter's lobSTR VCFs, it is not an ALT allele (2026-12-04).
+CALL_REPEAT_COUNT = re.compile(r'\[([A-Za-z]+)\](\d+(?:\.\d+)?)( \(ref\))?')
+REPEAT_COUNT = re.compile(r'\d+(?:\.\d+)?')
 
 
 # Ticket 10, point 4: the types whose several placements are breakpoints rather than alternative locations.
@@ -126,6 +134,12 @@ class PlacementPlan:
     breakend: Optional[Breakend] = None
     end: Optional[int] = None
     merged_into: Optional[int] = None
+
+
+def _repeat_number(text):
+    """'10' gives 10 and '0.5' gives 0.5 (RUC is a Float: nstd128 has partial units)."""
+    value = float(text)
+    return int(value) if value.is_integer() else value
 
 
 def chromosome_sort_key(name):
@@ -263,6 +277,8 @@ class StudyReader:
     taxonomy_id: Optional[int] = None
     # accession -> {'sample': [names], 'sampleset': [names]}, for the calls with several of either (few).
     multi_links: Dict[str, Dict[str, List[Optional[str]]]] = field(default_factory=dict)
+    # accession -> the distinct allele frequencies of the call (ALLELE_FREQUENCY, ticket 18); more than one fails it.
+    allele_frequencies: Dict[str, List[float]] = field(default_factory=dict)
 
     @property
     def binds(self):
@@ -283,6 +299,9 @@ class StudyReader:
         for row in self.database.stream('study_multi_link_calls', {'study': self.study}):
             links = self.multi_links.setdefault(row['accession'], {'sample': [], 'sampleset': []})
             links[row['link_type']].append(row['name'])
+        self.allele_frequencies = {}
+        for row in self.database.stream('study_allele_frequencies', {'study': self.study}):
+            self.allele_frequencies.setdefault(row['accession'], []).append(row['allele_frequency'])
         self.plans = plan_multi_placements(self.database.stream('multi_placement_variants', self.binds),
                                            self.alleles, self.counts)
         placements = self._placement_records(self.database.stream('study_records', self.binds))
@@ -381,7 +400,18 @@ class StudyReader:
 
         ci_pos, ci_end = self._confidence_intervals(accession, row)
         parents = self._parents(accession, group)
-        info = {}
+        info = self._gap_info(accession, row, group, parents)
+        repeat_unit, repeat_counts, reference_count = self._repeats(accession, row)
+        if reference_count is not None:
+            if kind == RecordKind.CALL.value:
+                self._side(accession, kind, 'reference_allele_call', placement_id,
+                           f'reference repeat count {reference_count} of region(s) {", ".join(parents) or "none"}')
+                return None
+            if not repeat_counts:
+                self._side(accession, kind, 'reference_allele_only', placement_id,
+                           f'the only repeat count, {reference_count}, is the reference one')
+                return None
+            info['REFERENCE_REPEAT_COUNT'] = reference_count
         experiment_description = None
         if kind == RecordKind.REGION.value:
             info['REGION_ASSERTION_METHOD'] = row['assertion_method']
@@ -404,10 +434,109 @@ class StudyReader:
             inner_end=_as_int(row['inner_stop_pos']), outer_end=_as_int(row['outer_stop_pos']),
             ci_pos=ci_pos, ci_end=ci_end, parents=parents, placement_method=row['placement_method'],
             placement_id=placement_id, info=info, experiment_description=experiment_description,
+            submitted_sequence=row['call_sequence'] or None, repeat_unit=repeat_unit,
+            allele_repeat_counts=repeat_counts,
             **({} if kind == RecordKind.REGION.value else {
                 'call_samples': call_samples, 'call_samplesets': call_samplesets,
                 'zygosity': row['zygosity'], 'copy_number': row['copy_number']}),
         )
+
+    # --- Gap fields (ticket 18) ---
+
+    def _gap_info(self, accession, row, group, parents):
+        """INFO values from the tables the GVF lacks: HGVS, placement rank, cytoband, alt status, mutation order,
+        submitted type and allele frequency."""
+        info = {}
+        if row['hgvs_name']:
+            info['HGVS'] = [row['hgvs_name']]
+        if row['placement_rank']:
+            info['PLACEMENT_RANK'] = row['placement_rank']
+        if row['cytoband']:
+            info['CYTOBAND'] = row['cytoband']
+        if row['alt_status']:
+            info['PLACEMENT_ALT_STATUS'] = row['alt_status']
+        mutation_order = self._mutation_order(accession, row, group, parents)
+        if mutation_order:
+            info['MUTATION_ORDER'] = mutation_order
+        submitted = row['submitted_type']
+        if submitted and normalise_so_term(submitted) != normalise_so_term(row['exchange_type']):
+            info['SUBMITTED_VARIANT_TYPE'] = submitted.strip()
+            self.counts['submitted_type_differs'] += 1
+        frequencies = self.allele_frequencies.get(accession)
+        if frequencies:
+            if len(frequencies) > 1:
+                raise ExtractionError(f'{accession}: several allele frequencies that disagree: {sorted(frequencies)}')
+            info['AF'] = [float(frequencies[0])]
+        return info
+
+    def _mutation_order(self, accession, row, group, parents):
+        """A call's order within each parent region (LINKED_VARIANT_MUTATION_ORDER), one value per parent in the
+        order of PARENT_REGION_ACCESSION ('.' where none); or the placement's own order (VAR_PLAC_MUTATION_ORDER,
+        estd192's region placements). Both on one record fails the study."""
+        per_parent = {}
+        for parent_row in group:
+            order = parent_row['parent_mutation_order']
+            parent = parent_row['parent_accession']
+            if order is None or parent not in parents:
+                continue
+            if per_parent.setdefault(parent, int(order)) != int(order):
+                raise ExtractionError(f'{accession}: two mutation orders in region {parent}')
+        placement_order = row['placement_mutation_order']
+        if per_parent and placement_order is not None:
+            raise ExtractionError(f'{accession}: a mutation order both in its regions and on its placement')
+        if per_parent:
+            return [per_parent.get(parent) for parent in parents]
+        if placement_order is not None:
+            return [int(placement_order)]
+        return None
+
+    def _repeats(self, accession, row):
+        """(repeat unit, repeat counts, reference count).
+
+        A call's '[AAAC]10' gives ('AAAC', (10,), None); '[ATT]8 (ref)' gives ('ATT', (), 8): the call is the
+        reference allele. A region's counts '10,11,8,9' and motif 'ATT', with the reference call '[ATT]8 (ref)',
+        give ('ATT', (9, 10, 11), 8): one <CNV:TR> allele per count other than the reference one.
+        """
+        if row['call_repeat_count']:
+            text = row['call_repeat_count'].strip()
+            match = CALL_REPEAT_COUNT.fullmatch(text)
+            if match:
+                count = _repeat_number(match.group(2))
+                if match.group(3):
+                    return match.group(1).upper(), (), count
+                return match.group(1).upper(), (count,), None
+            if REPEAT_COUNT.fullmatch(text):
+                return None, (_repeat_number(text),), None
+            raise ExtractionError(f'{accession}: repeat count {text!r} is neither [unit]count nor a number')
+        if row['region_repeat_counts']:
+            parts = [part.strip() for part in row['region_repeat_counts'].split(',')]
+            if not all(REPEAT_COUNT.fullmatch(part) for part in parts):
+                raise ExtractionError(f'{accession}: repeat counts {row["region_repeat_counts"]!r} are not numbers')
+            counts = {_repeat_number(part) for part in parts}
+            reference = self._region_reference_count(accession, row, counts)
+            motif = row['region_repeat_motif']
+            return (motif.strip().upper() if motif else None), tuple(sorted(counts - {reference})), reference
+        if row['region_repeat_motif']:
+            raise ExtractionError(f'{accession}: a repeat motif with no repeat count')
+        return None, (), None
+
+    @staticmethod
+    def _region_reference_count(accession, row, counts):
+        """The count of the region's call marked '(ref)', which must be one of the region's counts."""
+        text = row.get('region_reference_repeat_count')
+        if not text:
+            return None
+        if text != row.get('region_reference_repeat_count_max'):
+            raise ExtractionError(f'{accession}: two reference repeat counts: {text!r} and '
+                                  f'{row.get("region_reference_repeat_count_max")!r}')
+        match = CALL_REPEAT_COUNT.fullmatch(text.strip())
+        if not match or not match.group(3):
+            raise ExtractionError(f'{accession}: reference repeat count {text!r} is not [unit]count (ref)')
+        reference = _repeat_number(match.group(2))
+        if reference not in counts:
+            raise ExtractionError(f'{accession}: reference repeat count {reference} is not one of the region\'s '
+                                  f'counts {sorted(counts)}')
+        return reference
 
     def _links(self, accession, row, what):
         """The submitter IDs of the call's samples or samplesets; a link to a missing or unnamed one fails."""

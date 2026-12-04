@@ -99,6 +99,8 @@ class VcfLine:
     format_keys: List[str] = field(default_factory=list)
     sample_values: List[List[str]] = field(default_factory=list)
     symbolic_allele: Optional[str] = None
+    # How a submitted sequence was written (ticket 18): 'deleted_sequence_allele' or 'submitted_sequence_info'.
+    submitted_sequence_written_as: Optional[str] = None
 
     def text(self):
         info = ';'.join(key if value is None else f'{key}={value}' for key, value in self.info) or '.'
@@ -146,6 +148,16 @@ class VcfLineBuilder:
                                   f'{record.accession}: allele-specific copy numbers on a {record.so_term} record')
             allele_entry = self.alleles.for_term(COPY_NUMBER_TERM)
             alt_count = len(record.allele_copy_numbers)
+        if record.allele_repeat_counts:
+            # VCF 4.4: RUC has one value per ALT allele, so each repeat count is its own <CNV:TR> allele.
+            if allele_entry.allele != TANDEM_REPEAT_ALLELE or record.breakend is not None or record.sequence:
+                raise RecordError('repeat_key_without_tandem_repeat',
+                                  f'{record.accession}: repeat counts on a {record.so_term} record, which is not '
+                                  f'<{TANDEM_REPEAT_ALLELE}>')
+            if record.allele_copy_numbers:
+                raise RecordError('allele_copy_numbers_on_other_type',
+                                  f'{record.accession}: allele-specific copy numbers on a tandem repeat')
+            alt_count = len(record.allele_repeat_counts)
         self._check_coordinates(record, contig, allele_entry.end_is_pos)
 
         info: Dict[str, object] = {}
@@ -155,8 +167,18 @@ class VcfLineBuilder:
                                          or (interval.upper is not None and interval.upper < 0)):
                 raise RecordError('invalid_confidence_interval',
                                   f'{record.accession}: {name} {interval.vcf_values()} does not contain 0')
+        deleted_sequence = self._verified_deleted_sequence(record, contig, allele_entry, alt_count, ci_pos, ci_end)
+        sequence_written_as = None
+        if record.submitted_sequence:
+            sequence_written_as = 'deleted_sequence_allele' if deleted_sequence else 'submitted_sequence_info'
+            if not deleted_sequence:
+                info['SUBMITTED_SEQUENCE'] = record.submitted_sequence
         if record.breakend is not None:
             pos, ref, alt = self._breakend_alleles(record, contig)
+            symbolic = None
+            is_tandem_repeat = False
+        elif deleted_sequence:
+            pos, ref, alt = self._deleted_sequence_alleles(record, contig)
             symbolic = None
             is_tandem_repeat = False
         elif record.sequence:
@@ -198,8 +220,13 @@ class VcfLineBuilder:
                 info['SVCLAIM'] = [allele_entry.svclaim or DEFAULT_SVCLAIM]
             if record.allele_copy_numbers:
                 info['CN'] = list(record.allele_copy_numbers)
+            if record.allele_repeat_counts:
+                info['RUC'] = list(record.allele_repeat_counts)
+                if record.repeat_unit:
+                    # One repeat sequence per allele (no RN), so one unit per allele.
+                    info['RUS'] = [record.repeat_unit] * alt_count
             is_tandem_repeat = symbolic == TANDEM_REPEAT_ALLELE
-            if is_tandem_repeat and not any(key in record.info for key in ('RUS', 'RUL')):
+            if is_tandem_repeat and not any(key in record.info or key in info for key in ('RUS', 'RUL')):
                 raise RecordError('missing_repeat_unit',
                                   f'{record.accession}: <{symbolic}> needs RUS or RUL (VCF 4.4)')
         repeat_keys = sorted(set(record.info) & TANDEM_REPEAT_KEYS)
@@ -233,7 +260,37 @@ class VcfLineBuilder:
             format_keys, sample_values = self._format_samples(record)
         except UnmappedValueError as error:
             raise RecordError('unmapped_value', f'{record.accession}: {error}') from error
-        return VcfLine(contig, pos, record.id, ref, alt, info_fields, format_keys, sample_values, symbolic)
+        return VcfLine(contig, pos, record.id, ref, alt, info_fields, format_keys, sample_values, symbolic,
+                       sequence_written_as)
+
+    def _verified_deleted_sequence(self, record, contig, allele_entry, alt_count, ci_pos, ci_end):
+        """True when the submitted sequence is the deleted bases, checked against the reference (decided 2026-12-04):
+        a deletion type (<DEL> and its subtypes), one ALT allele, a precise placement, and a sequence of A, C, G, T, N
+        equal to the reference from start to end. Every other submitted sequence goes to INFO SUBMITTED_SEQUENCE."""
+        sequence = record.submitted_sequence
+        if (not sequence or record.sequence or record.breakend is not None or alt_count != 1
+                or not allele_entry.allele or allele_entry.allele.split(':')[0] != 'DEL'):
+            return False
+        if (ci_pos and not ci_pos.is_zero()) or (ci_end and not ci_end.is_zero()):
+            return False
+        sequence = sequence.upper()
+        if not set(sequence) <= VALID_BASES or len(sequence) != record.end - record.start + 1:
+            return False
+        if record.start < 1 or record.end > contig.length:
+            return False
+        return normalise_reference(self.genome.fetch(contig, record.start, record.end)) == sequence
+
+    def _deleted_sequence_alleles(self, record, contig):
+        """REF is the padding base and the deleted bases, ALT the padding base (the following base at position 1)."""
+        deleted = normalise_reference(self.genome.fetch(contig, record.start, record.end))
+        if record.start > 1:
+            pos = record.start - 1
+            padding = normalise_reference(self.genome.fetch(contig, pos, pos))
+            return pos, padding + deleted, padding
+        if record.end + 1 > contig.length:
+            raise RecordError('outside_contig', f'{record.accession}: no base to pad the allele with')
+        padding = normalise_reference(self.genome.fetch(contig, record.end + 1, record.end + 1))
+        return 1, deleted + padding, padding
 
     def _breakend_alleles(self, record, contig):
         """REF is the base at the breakpoint; ALT is in breakend notation (VCF 4.4, section 5.4)."""
@@ -320,6 +377,7 @@ class Statistics:
     written_by_type: Counter = field(default_factory=Counter)
     written_by_chromosome: Counter = field(default_factory=Counter)
     refused: Counter = field(default_factory=Counter)
+    submitted_sequences: Counter = field(default_factory=Counter)
     refused_examples: Dict[str, List[str]] = field(default_factory=lambda: defaultdict(list))
     max_examples: int = 10
 
@@ -328,6 +386,8 @@ class Statistics:
         return sum(self.written_by_kind.values())
 
     def add_written(self, record, line):
+        if line.submitted_sequence_written_as:
+            self.submitted_sequences[line.submitted_sequence_written_as] += 1
         self.written_by_kind[record.kind.value] += 1
         self.written_by_type[record.so_term] += 1
         self.written_by_chromosome[line.contig.vcf_name] += 1
@@ -341,7 +401,8 @@ class Statistics:
         """(category, value, count) rows, sorted, for a TSV report."""
         rows = []
         for category, counter in (('kind', self.written_by_kind), ('type', self.written_by_type),
-                                  ('chromosome', self.written_by_chromosome), ('refused', self.refused)):
+                                  ('chromosome', self.written_by_chromosome), ('refused', self.refused),
+                                  ('submitted_sequence', self.submitted_sequences)):
             rows.extend((category, value, count) for value, count in sorted(counter.items()))
         return rows
 

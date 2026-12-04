@@ -153,3 +153,43 @@ def test_samples_step_counts_per_sample_vcfs_and_reports_name_clashes(tmp_path, 
     rows = (output / 'samples_per_study.tsv').read_text().splitlines()
     assert len(rows) == 3 and rows[0].endswith(
         'sample_problem\tcalls_with_allele_specific_copy_number\tcalls_with_copy_number_not_a_number')
+
+
+def test_gaps_step_counts_fields_per_study_and_compares_with_the_gap_table(tmp_path, monkeypatch):
+    config = tmp_path / 'config.yaml'
+    config.write_text('DGVA: {host: h, port: 1521, service_name: s, user: u, password: p}\n')
+
+    class Session(FakeSession):
+        def stream(self, name, binds):
+            self.calls.append((name, binds))
+            study = binds.get('study')
+            if name == 'check_experiment_descriptions':
+                return iter(EXPERIMENTS)
+            if name == 'check_gap_placements_per_study':
+                return iter([{'study_accession': study, 'submitted_placements': 10, 'placements_with_hgvs': 10,
+                              'placements_with_rank': 10, 'placements_with_cytoband': 4 if study == 'nstd1' else 0,
+                              'placements_with_alt_status': 0, 'placements_with_mutation_order': 0}])
+            if name == 'check_gap_variants_per_study':
+                return iter([{'study_accession': study, 'calls': 6, 'calls_with_sequence': 6,
+                              'calls_with_repeat_count': 0, 'calls_with_mutation_order_in_a_region': 0,
+                              'regions': 4, 'regions_with_repeat_counts': 0, 'regions_with_repeat_motif': 0,
+                              'variants_with_different_submitted_type': 1}])
+            if name == 'study_allele_frequencies':
+                if study == 'nstd1':  # essv1 has two values: the reader would fail it
+                    return iter([{'accession': 'essv1', 'allele_frequency': 0.1},
+                                 {'accession': 'essv1', 'allele_frequency': 0.2},
+                                 {'accession': 'essv2', 'allele_frequency': 0.3}])
+                return iter([])
+            raise KeyError(name)
+
+    monkeypatch.setattr(cli, 'connect', lambda args: Session())
+    output = tmp_path / 'out'
+    assert cli.main(['--config', str(config), 'checks', '--output-dir', str(output), '--step', 'gaps']) == 0
+    summary = (output / 'summary.md').read_text()
+    assert '- 2 studies; 20 submitted placements, 12 calls, 8 regions' in summary
+    assert '| `placements_with_hgvs` | 20 | ' in summary and '| VARIANT_PLACEMENT_HGVS | 50717766 |' in summary
+    assert '| `placements_with_cytoband` | 4 | nstd1 (4) | VARIANT_PLACEMENT_CYTOBAND | 1088 |' in summary
+    assert '| `calls_with_allele_frequency` | 2 | nstd1 (2) |' in summary
+    assert '| `calls_with_disagreeing_allele_frequencies` | 1 | nstd1 (1) |' in summary
+    rows = (output / 'gap_fields_per_study.tsv').read_text().splitlines()
+    assert len(rows) == 3 and rows[0].startswith('study_accession\tsubmitted_placements\tplacements_with_hgvs')

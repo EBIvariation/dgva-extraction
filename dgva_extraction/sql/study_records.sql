@@ -17,6 +17,11 @@
 -- or samplesets are listed by study_multi_link_calls.sql. MIN and MAX of the zygosity and of the copy number differ
 -- when a call has several values that disagree: the reader fails the study. The submitter IDs are cast to text, as in
 -- study_call_samples.sql, so that numeric IDs match the sample list.
+-- The gap fields (ticket 18) are per-placement (HGVS, rank, cytoband, alt status, mutation order), per-call (sequence,
+-- repeat count) and per-region (repeat counts and motif) lookups, in tables with one row per key (primary key). They
+-- are subqueries: as joins, nstd83 took 17 s instead of 1 s. ALLELE_FREQUENCY has no index, so a per-row lookup scans
+-- it: study_allele_frequencies.sql reads it once per study. The mutation order of a call within each parent region
+-- (LINKED_VARIANT_MUTATION_ORDER) varies with the parent row.
 -- Ordered in the database by chromosome name, start, accession and placement, so the writer can stream.
 -- Binds: study (a study accession), assembly (an assembly accession).
 SELECT
@@ -72,7 +77,37 @@ SELECT
     (SELECT MIN(c.copy_number) FROM dgva.variant_call_copy_number c
      WHERE c.variant_call_accession = vs.variant_accession) AS copy_number,
     (SELECT MAX(c.copy_number) FROM dgva.variant_call_copy_number c
-     WHERE c.variant_call_accession = vs.variant_accession) AS copy_number_max
+     WHERE c.variant_call_accession = vs.variant_accession) AS copy_number_max,
+    COALESCE(r.submitter_variant_region_type, c.submitter_variant_call_type) AS submitted_type,
+    (SELECT h.hgvs_name FROM dgva.variant_placement_hgvs h
+     WHERE h.variant_placement_id = p.variant_placement_id) AS hgvs_name,
+    (SELECT rk.placement_rank FROM dgva.var_plac_placement_rank rk
+     WHERE rk.variant_placement_id = p.variant_placement_id) AS placement_rank,
+    (SELECT cb.cytoband FROM dgva.variant_placement_cytoband cb
+     WHERE cb.variant_placement_id = p.variant_placement_id) AS cytoband,
+    (SELECT ast.alt_status FROM dgva.variant_placement_alt_status ast
+     WHERE ast.variant_placement_id = p.variant_placement_id) AS alt_status,
+    (SELECT mo.mutation_order FROM dgva.var_plac_mutation_order mo
+     WHERE mo.variant_placement_id = p.variant_placement_id) AS placement_mutation_order,
+    (SELECT sq.variant_call_seq FROM dgva.variant_call_sequence sq
+     WHERE sq.variant_call_accession = vs.variant_accession) AS call_sequence,
+    (SELECT rc.repeat_count FROM dgva.var_call_repeat_count rc
+     WHERE rc.variant_call_accession = vs.variant_accession) AS call_repeat_count,
+    (SELECT rrc.repeat_counts FROM dgva.var_reg_repeat_counts rrc
+     WHERE rrc.variant_region_accession = vs.variant_accession) AS region_repeat_counts,
+    (SELECT rrm.repeat_motif FROM dgva.var_reg_repeat_motif rrm
+     WHERE rrm.variant_region_accession = vs.variant_accession) AS region_repeat_motif,
+    -- nstd128: one call of each region is its reference count, written '[unit]count (ref)'. Two such calls in one
+    -- region make MIN and MAX differ, which the reader refuses.
+    (SELECT MIN(rrc_ref.repeat_count) FROM dgva.linked_variant lr
+         JOIN dgva.var_call_repeat_count rrc_ref ON rrc_ref.variant_call_accession = lr.linked_variant_accession
+     WHERE vs.region_or_call = 'region' AND lr.variant_region_accession = vs.variant_accession
+         AND rrc_ref.repeat_count LIKE '%(ref)') AS region_reference_repeat_count,
+    (SELECT MAX(rrc_ref.repeat_count) FROM dgva.linked_variant lr
+         JOIN dgva.var_call_repeat_count rrc_ref ON rrc_ref.variant_call_accession = lr.linked_variant_accession
+     WHERE vs.region_or_call = 'region' AND lr.variant_region_accession = vs.variant_accession
+         AND rrc_ref.repeat_count LIKE '%(ref)') AS region_reference_repeat_count_max,
+    lmo.mutation_order AS parent_mutation_order
 FROM dgva.variant_study vs
     JOIN dgva.variant_placement p ON p.variant_study_id = vs.variant_study_id
     LEFT JOIN dgva.variant_placement_method m ON m.variant_placement_id = p.variant_placement_id
@@ -104,6 +139,7 @@ FROM dgva.variant_study vs
     LEFT JOIN dgva.variant_study ps
         ON ps.variant_accession = lv.variant_region_accession AND ps.study_accession = vs.study_accession
     LEFT JOIN dgva.variant_withdrawn pw ON pw.variant_accession = lv.variant_region_accession
+    LEFT JOIN dgva.linked_variant_mutation_order lmo ON lmo.linked_variant_id = lv.linked_variant_id
     LEFT JOIN dgva.variant_call_experiment vce
         ON vs.region_or_call = 'call' AND vce.variant_call_accession = vs.variant_accession
     LEFT JOIN dgva.variant_call_validation val

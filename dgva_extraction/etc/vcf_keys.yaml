@@ -197,6 +197,16 @@
   status: agreed
   sprint: 4
 
+- key: REFERENCE_REPEAT_COUNT
+  field: INFO
+  number: 1
+  type: Float
+  description: 'Repeat unit count of the reference allele, which the ALT alleles leave out'
+  source: "VAR_CALL_REPEAT_COUNT of the region's call marked '(ref)' (nstd128); decided 2026-12-04"
+  reserved: false
+  status: agreed
+  sprint: 4
+
 - key: RUS
   field: INFO
   number: .

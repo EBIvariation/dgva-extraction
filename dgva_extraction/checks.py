@@ -152,3 +152,52 @@ def samples_summary(rows: List[dict], copy_number_rows: List[dict] = ()):
                                             'alleles, VCF 4.4 section 5.6)'),
         copy_number_line('not_a_number', '- **Copy numbers that are not a number** (the study fails until decided)'),
     ]
+
+
+# Ticket 18, step "gaps". Columns of gap_fields_per_study.tsv, and for each counted field the gap table's row count in
+# reference/dgva-oracle-schema.md (planning repository): whole tables, so placement fields include the remapped
+# placements, which dgva-extraction does not write.
+GAP_COLUMNS = (
+    'study_accession', 'submitted_placements', 'placements_with_hgvs', 'placements_with_rank',
+    'placements_with_cytoband', 'placements_with_alt_status', 'placements_with_mutation_order', 'calls',
+    'calls_with_sequence', 'calls_with_repeat_count', 'calls_with_mutation_order_in_a_region',
+    'calls_with_allele_frequency', 'calls_with_disagreeing_allele_frequencies', 'regions',
+    'regions_with_repeat_counts', 'regions_with_repeat_motif', 'variants_with_different_submitted_type',
+)
+GAP_TABLE_COUNTS = {
+    'placements_with_hgvs': ('VARIANT_PLACEMENT_HGVS', 50717766),
+    'placements_with_rank': ('VAR_PLAC_PLACEMENT_RANK', 52007731),
+    'placements_with_cytoband': ('VARIANT_PLACEMENT_CYTOBAND', 1088),
+    'placements_with_alt_status': ('VARIANT_PLACEMENT_ALT_STATUS', 10048),
+    'placements_with_mutation_order': ('VAR_PLAC_MUTATION_ORDER', 369),
+    'calls_with_sequence': ('VARIANT_CALL_SEQUENCE', 10562767),
+    'calls_with_repeat_count': ('VAR_CALL_REPEAT_COUNT', 4394628),
+    'calls_with_mutation_order_in_a_region': ('LINKED_VARIANT_MUTATION_ORDER', 15110),
+    'calls_with_allele_frequency': ('ALLELE_FREQUENCY', 137089),
+    'regions_with_repeat_counts': ('VAR_REG_REPEAT_COUNTS', 1328521),
+    'regions_with_repeat_motif': ('VAR_REG_REPEAT_MOTIF', 1328521),
+}
+
+
+def gaps_summary(rows: List[dict]):
+    """Ticket 18: totals per gap field, the studies that carry it, and the gap table's count for comparison."""
+    def number(row, column):
+        return int(row.get(column) or 0)
+
+    lines = [f'- {len(rows)} studies; {sum(number(row, "submitted_placements") for row in rows)} submitted '
+             f'placements, {sum(number(row, "calls") for row in rows)} calls, '
+             f'{sum(number(row, "regions") for row in rows)} regions (withdrawn variants left out).',
+             '- Gap-table counts are whole tables: placement fields include remapped placements, sequences include '
+             'empty ones, and ALLELE_FREQUENCY counts duplicate rows.', '',
+             '| Field | Total | Studies | Gap table | Gap-table count |', '|---|---|---|---|---|']
+    for column in GAP_COLUMNS[1:]:
+        if column in ('submitted_placements', 'calls', 'regions'):
+            continue
+        carrying = sorted((row for row in rows if number(row, column)), key=lambda row: -number(row, column))
+        studies = ', '.join(f'{row["study_accession"]} ({number(row, column)})' for row in carrying[:5])
+        if len(carrying) > 5:
+            studies += f' and {len(carrying) - 5} more'
+        table, count = GAP_TABLE_COUNTS.get(column, ('', ''))
+        lines.append(f'| `{column}` | {sum(number(row, column) for row in rows)} | {studies or "none"} | '
+                     f'{table} | {count} |')
+    return lines

@@ -163,7 +163,7 @@ def duplicate_placements(args):
     return 0
 
 
-CHECK_STEPS = ('list_studies', 'check_types', 'experiments', 'calls_per_experiment', 'validations', 'samples')
+CHECK_STEPS = ('list_studies', 'check_types', 'experiments', 'calls_per_experiment', 'validations', 'samples', 'gaps')
 
 
 def _check_descriptions(database, context, output_dir):
@@ -293,9 +293,31 @@ def _check_samples(database, args, context):
     return checks.samples_summary(rows, copy_number_rows)
 
 
+def _check_gaps(database, args, context):
+    """Ticket 18: per study, how many submitted placements, calls and regions carry each gap field."""
+    descriptions = _check_descriptions(database, context, args.output_dir)
+    studies = [args.study] if args.study else descriptions.studies()
+    rows = []
+    for number, study in enumerate(studies, start=1):
+        started = time.time()
+        row = {'study_accession': study}
+        for sql_name in ('check_gap_placements_per_study', 'check_gap_variants_per_study'):
+            for result in database.stream(sql_name, {'study': study}):
+                row.update(result)
+        frequencies = list(database.stream('study_allele_frequencies', {'study': study}))
+        row['calls_with_allele_frequency'] = len({item['accession'] for item in frequencies})
+        row['calls_with_disagreeing_allele_frequencies'] = len(frequencies) - row['calls_with_allele_frequency']
+        rows.append(row)
+        logger.info(f'gaps: {study} ({number}/{len(studies)}), {time.time() - started:.1f} s')
+    columns = list(checks.GAP_COLUMNS)
+    write_rows(os.path.join(args.output_dir, 'gap_fields_per_study.tsv'), columns,
+               [{column: row.get(column, 0) for column in columns} for row in rows])
+    return checks.gaps_summary(rows)
+
+
 CHECK_FUNCTIONS = {'list_studies': _check_list_studies, 'check_types': _check_types,
                    'experiments': _check_experiments, 'calls_per_experiment': _check_calls_per_experiment,
-                   'validations': _check_validations, 'samples': _check_samples}
+                   'validations': _check_validations, 'samples': _check_samples, 'gaps': _check_gaps}
 
 
 def run_checks(args):
