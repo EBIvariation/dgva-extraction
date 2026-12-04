@@ -157,16 +157,21 @@ section 1d. Not run on NCBI35/36: see section 1e.
 
 ## 4. Not read: silent losses until they are added
 
-### 4a. Gap fields, planned for sprint 4
+### 4a. Gap fields: done (sprint 4, ticket 18, 2026-12-04)
 
-The gap table of `reference/dgva-oracle-schema.md`, in the planning repository:
-- HGVS names, placement rank and placements per assembly;
-- sequences and samplesets (validation: section 4b2);
-- repeat counts and motifs, cytobands and mutation order;
-- alt status and submitted types;
-- `estd214`/`estd219` copy numbers and allele frequencies, from the load tables.
+Read since ticket 18, with the rules in `docs/vcf-representation.md`:
+- HGVS names (the placeholder `NOT_GIVEN` left out), placement rank on every record, cytobands, alt status;
+- mutation order (placement and region link), submitted types where they differ from DGVa's, allele frequencies;
+- call sequences (reference-verified deletions as alleles, the rest as `SUBMITTED_SEQUENCE`);
+- repeat counts and motifs, with the reference count left out of the ALT alleles.
 
-Keys are proposed in `etc/vcf_keys.yaml` for each of these.
+`dgva-extraction checks --step gaps` counts each field per study. The whole-database run of 2026-12-04 matches the gap
+table where the table holds only submitted placements (repeat counts and motifs exactly). The other tables also hold
+remapped placements or duplicate rows. A few small differences are unexplained: about 7 cytobands, 10 region mutation
+orders and 79 k sequences, maybe withdrawn variants.
+
+Not checked on real data: alt status (`nstd19`, mouse; no local reference). Still not read: `estd214`/`estd219` copy
+numbers and allele frequencies from the load tables, which ticket 18 doesn't cover.
 
 ### 4b. Samples and genotypes, decided on 2026-11-19 and planned for sprint 4
 

@@ -57,6 +57,7 @@ PLACEMENT_COLUMNS = (
 # reference count, marked '[ATT]8 (ref)': as in the submitter's lobSTR VCFs, it is not an ALT allele (2026-12-04).
 CALL_REPEAT_COUNT = re.compile(r'\[([A-Za-z]+)\](\d+(?:\.\d+)?)( \(ref\))?')
 REPEAT_COUNT = re.compile(r'\d+(?:\.\d+)?')
+HGVS_NOT_GIVEN = 'NOT_GIVEN'
 
 
 # Ticket 10, point 4: the types whose several placements are breakpoints rather than alternative locations.
@@ -447,7 +448,8 @@ class StudyReader:
         """INFO values from the tables the GVF lacks: HGVS, placement rank, cytoband, alt status, mutation order,
         submitted type and allele frequency."""
         info = {}
-        if row['hgvs_name']:
+        # 7.9 M rows of VARIANT_PLACEMENT_HGVS hold the placeholder 'NOT_GIVEN' (all of nstd128's regions).
+        if row['hgvs_name'] and row['hgvs_name'].strip() != HGVS_NOT_GIVEN:
             info['HGVS'] = [row['hgvs_name']]
         if row['placement_rank']:
             info['PLACEMENT_RANK'] = row['placement_rank']

@@ -266,6 +266,9 @@ Profiled on the whole database on 2026-12-04 before deciding (ad hoc read-only q
 
 - **Per placement:** `HGVS` (`VARIANT_PLACEMENT_HGVS`), `PLACEMENT_RANK` (now on every record, not only variants
   with several placements), `CYTOBAND` (`nstd40`, `nstd41` only), `PLACEMENT_ALT_STATUS` (`nstd19` only).
+  `HGVS` is left out when it is the placeholder `NOT_GIVEN`: 7,880,582 of the table's 50.7 M rows (all of
+  `nstd128`'s regions), counted 2026-12-04. The rest are `accession:g.` names (42.8 M) and 28,607 others, such as
+  `GPC_` patch accessions and two-allele `[…];[…]` names, written as they are.
 - **`MUTATION_ORDER`** (`estd192` only):
   - on a call, its order within each parent region (`LINKED_VARIANT_MUTATION_ORDER`), one value per region in the
     order of `PARENT_REGION_ACCESSION`, `.` where a region gives none;

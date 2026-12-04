@@ -516,6 +516,11 @@ def test_gap_fields_become_info():
     assert 'SUBMITTED_VARIANT_TYPE' not in record.info
 
 
+def test_hgvs_placeholder_is_not_written():
+    _, [record] = read([placement_row(1, 'esv1', hgvs_name='NOT_GIVEN')])
+    assert 'HGVS' not in record.info
+
+
 def test_submitted_type_is_written_when_it_differs():
     reader, [record] = read([placement_row(1, 'esv1', exchange_type='copy number variation',
                                            submitted_type=' Deletion ')])

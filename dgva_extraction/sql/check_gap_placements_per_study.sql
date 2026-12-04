@@ -15,7 +15,7 @@ FROM (
     SELECT
         vs.study_accession,
         (SELECT COUNT(*) FROM dgva.variant_placement_hgvs h
-         WHERE h.variant_placement_id = p.variant_placement_id) AS has_hgvs,
+         WHERE h.variant_placement_id = p.variant_placement_id AND h.hgvs_name <> 'NOT_GIVEN') AS has_hgvs,
         (SELECT COUNT(*) FROM dgva.var_plac_placement_rank rk
          WHERE rk.variant_placement_id = p.variant_placement_id) AS has_rank,
         (SELECT COUNT(*) FROM dgva.variant_placement_cytoband cb
