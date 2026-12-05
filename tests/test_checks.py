@@ -1,5 +1,5 @@
 """The off-hours checks: merged experiment descriptions, calls analyses, validations, and the command (fake database)."""
-from dgva_extraction import checks, cli
+from dgva_extraction import check_summaries, cli
 from factories import FakeSession
 
 
@@ -26,7 +26,7 @@ EXPERIMENTS = [
 
 
 def test_identical_descriptions_merge_and_ids_follow_the_submitter_ids():
-    descriptions = checks.Descriptions.from_rows(EXPERIMENTS)
+    descriptions = check_summaries.Descriptions.from_rows(EXPERIMENTS)
     assert [descriptions.description_of[i] for i in (11, 10, 12, 13, 14, 20)] == ['D1', 'D1', 'D2', 'V1', 'V2', 'D1']
     assert descriptions.experiments[20].parts['platform_name'] == {'A', 'B'}
     assert descriptions.studies() == ['estd2', 'nstd1']
@@ -34,30 +34,30 @@ def test_identical_descriptions_merge_and_ids_follow_the_submitter_ids():
 
 
 def test_calls_analyses_add_up_the_experiments_of_one_description():
-    descriptions = checks.Descriptions.from_rows(EXPERIMENTS)
+    descriptions = check_summaries.Descriptions.from_rows(EXPERIMENTS)
     rows = [{'study_accession': 'nstd1', 'assembly_accession': 'GCA_1', 'experiment_id': 10, 'calls': 5},
             {'study_accession': 'nstd1', 'assembly_accession': 'GCA_1', 'experiment_id': 11, 'calls': 7},
             {'study_accession': 'nstd1', 'assembly_accession': 'GCA_1', 'experiment_id': 12, 'calls': 1},
             {'study_accession': 'nstd1', 'assembly_accession': 'GCA_2', 'experiment_id': 12, 'calls': 2},
             {'study_accession': 'estd2', 'assembly_accession': 'GCA_1', 'experiment_id': 20, 'calls': 3},
             {'study_accession': 'estd2', 'assembly_accession': 'GCA_1', 'experiment_id': 99, 'calls': 1}]
-    analyses = checks.calls_analyses(rows, descriptions)
+    analyses = check_summaries.calls_analyses(rows, descriptions)
     assert analyses[('nstd1', 'GCA_1', 'D1')] == 12
     assert len([key for key in analyses if key[0] == 'nstd1']) == 3
-    lines = checks.calls_analyses_summary(analyses, 2)
+    lines = check_summaries.calls_analyses_summary(analyses, 2)
     assert '**5 calls analyses**' in lines[2]
     assert 'unknown experiment 99' in lines[-1]
 
 
 def test_validation_summary_finds_several_methods_and_mixed_results():
-    descriptions = checks.Descriptions.from_rows(EXPERIMENTS)
+    descriptions = check_summaries.Descriptions.from_rows(EXPERIMENTS)
     rows = [{'accession': 'nssv1', 'experiment_id': 13, 'validation_result': 'Pass'},
             {'accession': 'nssv1', 'experiment_id': 14, 'validation_result': 'Fail'},
             {'accession': 'nssv2', 'experiment_id': 13, 'validation_result': 'Pass'},
             {'accession': 'nssv2', 'experiment_id': 13, 'validation_result': 'Inconclusive'},
             {'accession': 'nssv3', 'experiment_id': 13, 'validation_result': 'Pass'},
             {'accession': 'nssv3', 'experiment_id': 13, 'validation_result': 'Pass'}]
-    summary = checks.validation_summary(rows, descriptions)
+    summary = check_summaries.validation_summary(rows, descriptions)
     assert (summary.calls, summary.several_descriptions, summary.mixed_results,
             summary.mixed_within_one_description) == (3, 1, 2, 1)
     assert summary.examples[0] == {'accession': 'nssv1', 'study_accession': 'nstd1',

@@ -1,4 +1,4 @@
--- The study's organisms (6 studies have several), with their names. Small tables.
+-- Ticket 19: the study's organisms (6 studies have several), with their names. Small tables.
 -- Binds: study (a study accession).
 SELECT so.taxonomy_id, oc.species_latin_name
 FROM dgva.study_organism so

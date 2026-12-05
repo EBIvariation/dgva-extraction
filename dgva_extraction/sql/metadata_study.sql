@@ -1,4 +1,4 @@
--- The study row for the eva-sub-cli project. Small table.
+-- Ticket 19: the study row for the eva-sub-cli project. Small table.
 -- Binds: study (a study accession).
 SELECT ds.study_accession, ds.display_name, ds.study_type, stc.study_type_description, ds.bioproject_accession,
        ds.dbgap_id, ds.ega_id, ds.study_url, ds.hold_date, ds.study_description

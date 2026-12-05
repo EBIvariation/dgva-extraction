@@ -291,7 +291,7 @@ Still open with this layout:
 
 `dgva-extraction metadata --study <study> --extraction-dir <extract output> --reference-dir <dir> --output-dir
 <submission dir>` writes one eva-sub-cli submission directory per study, all its assemblies together:
-- `metadata.json`;
+- `submission_metadata.json`;
 - the study's VCFs, hard-linked;
 - each assembly report, symlinked;
 - one FASTA per assembly cut down to the sequences the VCFs use (`<study>_<assembly>.reference.fna`);

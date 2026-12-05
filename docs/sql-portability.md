@@ -18,5 +18,5 @@ Oracle-only construct appears outside the list below.
 | `ORDER BY` on text | `NLS_SORT` (binary by default) | the column's collation | Contigs may come in another order. The writer copes: it writes each contig to its own file and joins them in assembly-report order. Positions are numbers and sort the same way. |
 | `NULL`s in `ORDER BY … ASC` | last | last | Same. |
 | Schema prefix `dgva.` | the owner | a schema | Keep the schema named `dgva` in the copy, or set `search_path`. |
-| Driver | python-oracledb, `:name` binds | psycopg, `%(name)s` binds | `database.py` would translate `:name` to the driver's style. The `.sql` files keep `:name`. |
+| Driver | python-oracledb, `:name` binds | psycopg, `%(name)s` binds | `database_connection.py` would translate `:name` to the driver's style. The `.sql` files keep `:name`. |
 | `NUMBER` columns | `int` or `float` in Python | `numeric` comes back as `Decimal` | The reader converts coordinates with `int()`. |

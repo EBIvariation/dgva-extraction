@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional
 
 from dgva_extraction.genotype import GenotypeError, PloidyMap, genotype
-from dgva_extraction.record import VariantRecord
+from dgva_extraction.variant_record import VariantRecord
 
 SAMPLE = 'sample'
 SAMPLESET = 'sampleset'

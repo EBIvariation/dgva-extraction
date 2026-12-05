@@ -1,4 +1,4 @@
--- The study's samples with their subject (sex, population, age, organism). DGVA_SAMPLE.BIOSAMPLE_ACCESSION
+-- Ticket 19: the study's samples with their subject (sex, population, age, organism). DGVA_SAMPLE.BIOSAMPLE_ACCESSION
 -- is empty everywhere (2026-12-04); BioSamples come from the sample links (metadata_sample_links.sql). One subject per
 -- sample (SUBJECT_SAMPLE has one row per sample). Driven by the study index.
 -- Binds: study (a study accession).

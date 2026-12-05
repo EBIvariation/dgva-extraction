@@ -1,4 +1,4 @@
--- dgva-extraction checks, step "gaps": for one study, how many of its submitted placements (the ones
+-- dgva-extraction checks, step "gaps" (ticket 18): for one study, how many of its submitted placements (the ones
 -- study_records.sql reads, on every assembly) carry each placement-level gap field.
 -- One index probe per placement and table. Reads every placement of the study: run outside busy hours for the large
 -- studies (estd214: 7 M placements).

@@ -1,7 +1,7 @@
 """dgva-extraction command line.
 
 Every command that reads the database runs only with the SELECT-only account: the connection is refused if the
-session holds any write privilege (see dgva_extraction.database).
+session holds any write privilege (see dgva_extraction.database_connection).
 """
 import argparse
 import glob
@@ -13,17 +13,17 @@ import time
 
 from ebi_eva_common_pyutils.logger import logging_config as log_cfg
 
-from dgva_extraction import __version__, check_steps
+from dgva_extraction import __version__, check_queries
 from dgva_extraction.config import database_config, load_config
-from dgva_extraction.database import DgvaDatabase
-from dgva_extraction.keys import SymbolicAlleles
-from dgva_extraction.reader import StudyReader, study_side_list, write_side_list
-from dgva_extraction.biosamples import BioSampleLookup
-from dgva_extraction.extraction import StudyExtraction
-from dgva_extraction.reports import write_rows
-from dgva_extraction.metadata import Assembly, Loss, MetadataBuilder, MetadataError, RefSeqOnlyAssembly, \
+from dgva_extraction.database_connection import DgvaDatabase
+from dgva_extraction.vcf_definitions import SymbolicAlleles
+from dgva_extraction.study_reader import StudyReader, study_side_list, write_side_list
+from dgva_extraction.biosample_lookup import BioSampleLookup
+from dgva_extraction.study_extraction import StudyExtraction
+from dgva_extraction.report_helpers import write_rows
+from dgva_extraction.submission_metadata import Assembly, Loss, MetadataBuilder, MetadataError, RefSeqOnlyAssembly, \
     StudyMetadataRows, read_sample_links, study_vcfs, write_json, write_losses, write_reference_subset
-from dgva_extraction.reference import FastaReference, Genome
+from dgva_extraction.reference_genome import FastaReference, Genome
 
 logger = log_cfg.get_logger(__name__)
 
@@ -76,14 +76,15 @@ def side_list(args):
 
 def duplicate_placements(args):
     with connect(args) as database:
-        return check_steps.duplicate_placements(database, args)
+        return check_queries.duplicate_placements(database, args)
 
 
-CHECK_STEPS = tuple(check_steps.STEPS)
+CHECK_STEPS = tuple(check_queries.STEPS)
 
 
 def run_checks(args):
-    """The off-hours checks (dgva_extraction.checks): one TSV per step and summary.md, written after each step."""
+    """The off-hours checks (check_queries, check_summaries): one TSV per step and summary.md, written after each
+    step."""
     os.makedirs(args.output_dir, exist_ok=True)
     steps = args.step or list(CHECK_STEPS)
     summary_path = os.path.join(args.output_dir, 'summary.md')
@@ -97,7 +98,7 @@ def run_checks(args):
             logger.info(f'Check {step}: started')
             started = time.time()
             try:
-                step_lines = check_steps.STEPS[step](database, args, context)
+                step_lines = check_queries.STEPS[step](database, args, context)
             except Exception as error:  # A failed step is reported; the others still run.
                 logger.exception(f'Check {step} failed')
                 failed.append(step)

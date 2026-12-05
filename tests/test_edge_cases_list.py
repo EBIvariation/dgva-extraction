@@ -12,14 +12,14 @@ def package_text(*parts):
 
 def reasons_in_code():
     reasons = set()
-    for name in ('vcf_writer.py', 'reader.py'):
+    for name in ('vcf_writer.py', 'study_reader.py'):
         source = package_text(name)
         reasons |= set(re.findall(r"RecordError\('([a-z_]+)'", source))
         reasons |= set(re.findall(r"_side\([^)]*?'([a-z_]+)',", source))
     # Side-list reasons returned by the special-case rules: return '<reason>', <detail>.
-    reasons |= set(re.findall(r"return '([a-z_]+)', ", package_text('edge_cases.py')))
+    reasons |= set(re.findall(r"return '([a-z_]+)', ", package_text('study_edge_cases.py')))
     # Refusals decided outside the writer: {SomeError: 'reason'} in extraction.py.
-    reasons |= set(re.findall(r"[A-Za-z]+Error: '([a-z_]+)'", package_text('extraction.py')))
+    reasons |= set(re.findall(r"[A-Za-z]+Error: '([a-z_]+)'", package_text('study_extraction.py')))
     side_list_sql = package_text('sql', 'study_side_list.sql')
     reasons |= {match for pair in re.findall(r"THEN '([a-z_]+)'|ELSE '([a-z_]+)'", side_list_sql)
                 for match in pair if match}

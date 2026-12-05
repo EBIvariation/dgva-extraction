@@ -13,8 +13,8 @@ import yaml
 
 from conftest import CHR1, vcf_validator_errors
 from factories import call, region
-from dgva_extraction.keys import SymbolicAlleles
-from dgva_extraction.record import Breakend, BreakendSide, ConfidenceInterval
+from dgva_extraction.vcf_definitions import SymbolicAlleles
+from dgva_extraction.variant_record import Breakend, BreakendSide, ConfidenceInterval
 from dgva_extraction.vcf_writer import (OrderError, RecordError, StudyFailedError, StudyVcfWriter, VcfLineBuilder,
                                         normalise_reference)
 

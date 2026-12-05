@@ -104,17 +104,25 @@ dgva-extraction --config ~/dgva/config.yaml duplicate-placements --study nstd133
 
 An extraction goes database rows → `VariantRecord`s → VCF lines:
 
-- `reader.py`: streams one study's records on one assembly (its main path: check, coordinates, INFO, record);
-  - `lookups.py`: what is read once per study (experiments, samples, links, frequencies…);
-  - `fields.py`: the table of single-valued INFO fields (column → key and parser);
+- `study_reader.py`: streams one study's records on one assembly (its main path: check, coordinates, INFO, record);
+  - `study_lookups.py`: what is read once per study (experiments, samples, links, frequencies…);
+  - `info_fields.py`: the table of single-valued INFO fields (column → key and parser);
   - `placement_plans.py`: variants with several placements (breakend pairs, spans, linked records);
-  - `edge_cases.py`: the ways particular studies store their data, one function each, citing `docs/edge-cases.md`;
+  - `study_edge_cases.py`: the ways particular studies store their data, one function each, citing
+    `docs/edge-cases.md`;
+  - `experiment_descriptions.py`: the merged experiment descriptions, which decide the calls analyses;
+  - `extraction_errors.py`: `ExtractionError`, which fails a study;
+- `variant_record.py`: the record, independent of where it was read from;
 - `vcf_writer.py`: builds each line (breakend, deleted sequence, sequence or symbolic allele) and writes sorted VCFs;
-- `extraction.py`: routes records to their VCFs (regions, calls per description, per sample) and writes the
-  statistics and side list; `samples.py` and `genotype.py` decide the per-sample VCFs and genotypes;
-- `metadata.py` and `biosamples.py`: the eva-sub-cli metadata JSON;
-- `check_steps.py` (queries) and `checks.py` (summaries): the off-hours checks;
-- `cli.py`: the commands; the SQL is in `sql/`, the key and allele tables in `etc/`.
+  - `vcf_definitions.py`: the INFO/FORMAT key table and the symbolic alleles (`etc/`);
+  - `reference_genome.py`: the indexed FASTA and the assembly report's contig names;
+- `study_extraction.py`: routes records to their VCFs (regions, calls per description, per sample) and writes the
+  statistics and side list; `sample_routing.py` and `genotype.py` decide the per-sample VCFs and genotypes;
+- `submission_metadata.py` and `biosample_lookup.py`: the eva-sub-cli metadata JSON;
+- `check_queries.py` and `check_summaries.py`: the off-hours checks (their queries, and their database-free
+  summaries);
+- `database_connection.py` (the SELECT-only connection and the SQL in `sql/`), `config.py`, `report_helpers.py`;
+- `cli.py`: the commands.
 
 ## Licence
 

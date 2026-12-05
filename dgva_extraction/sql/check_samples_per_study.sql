@@ -1,4 +1,4 @@
--- dgva-extraction checks, step "samples": for one study, how its calls link to samples and samplesets,
+-- dgva-extraction checks, step "samples" (ticket 17): for one study, how its calls link to samples and samplesets,
 -- which decides how many per-sample VCFs it gets, and whether a call ever has several samples, samplesets,
 -- zygosities or copy numbers (the reader expects one zygosity and one copy number per call).
 -- One index probe per call and link table. Reads every call of the study: run outside busy hours for the large

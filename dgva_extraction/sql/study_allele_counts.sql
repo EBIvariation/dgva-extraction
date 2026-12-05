@@ -1,4 +1,4 @@
--- The allele counts and numbers of one study's calls (ALLELE_COUNT, ALLELE_NUMBER), merged into the records
+-- Ticket 20: the allele counts and numbers of one study's calls (ALLELE_COUNT, ALLELE_NUMBER), merged into the records
 -- by accession. Neither table has a key or an index, and nstd134, nstd137 and nstd126 hold each row twice: one row per
 -- call and distinct value is returned, so the reader fails a call whose duplicates disagree. Small tables (75 k rows,
 -- 3 studies): one scan each per study.

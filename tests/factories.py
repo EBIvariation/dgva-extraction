@@ -1,5 +1,5 @@
 """Builders shared by the tests: database rows, a fake database and variant records."""
-from dgva_extraction.record import VariantRecord
+from dgva_extraction.variant_record import VariantRecord
 
 
 def placement_row(placement_id, accession, chromosome='1', start=100, stop=200, **overrides):

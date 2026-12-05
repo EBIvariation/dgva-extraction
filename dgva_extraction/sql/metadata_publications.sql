@@ -1,4 +1,4 @@
--- The study's PubMed IDs. Small table.
+-- Ticket 19: the study's PubMed IDs. Small table.
 -- Binds: study (a study accession).
 SELECT spp.pubmed_id
 FROM dgva.study_pubmed_publication spp

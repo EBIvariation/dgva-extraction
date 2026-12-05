@@ -1,4 +1,4 @@
--- Every sample and sampleset of the calls of one study that have more than one of either (study_records.sql
+-- Ticket 17: every sample and sampleset of the calls of one study that have more than one of either (study_records.sql
 -- gives one name per call). A name that is NULL is a link to a missing or unnamed sample: the reader fails the study.
 -- Withdrawn variants left out. Driven by the study index, with one index probe per call.
 -- Binds: study (a study accession).

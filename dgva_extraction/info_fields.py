@@ -8,9 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, Optional
 
-
-class ExtractionError(RuntimeError):
-    """The study can't be converted as it is in the database (W2, conflicting rows, unknown method...)."""
+from dgva_extraction.extraction_errors import ExtractionError
 
 
 INTEGER = re.compile(r'[+-]?\d+(?:\.0+)?')

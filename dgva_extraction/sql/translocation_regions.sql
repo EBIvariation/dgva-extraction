@@ -1,8 +1,8 @@
--- Regions with no placement of their own, whose position is on their supporting calls (translocation
+-- Ticket 13.3: regions with no placement of their own, whose position is on their supporting calls (translocation
 -- regions, nstd83; "Whole variants: measured" in reference/dgva-oracle-schema.md).
 -- One row per such region and supporting call placement on the assembly. Only submitted placements of the calls, of
 -- non-withdrawn regions and calls. The reader positions the region from these rows.
--- The region's submitter ID and description repeat on each of its rows.
+-- The region's submitter ID and description (ticket 20) repeat on each of its rows.
 -- Binds: study (a study accession), assembly (an assembly accession).
 SELECT
     vs.variant_accession AS accession,

@@ -8,8 +8,8 @@ docs/vcf-representation.md ("Metadata JSON"):
 - submitterDetails: the study's DGVa contacts, submitter first, kept as they are (missing values left empty);
 - analyses: per submitted assembly, one regions analysis and one calls analysis per calling experiment
   description;
-- samples: every VCF sample; a BioSample accession where a link gives one (dgva_extraction.biosamples), otherwise a
-  bioSampleObject; pseudo-samples say they are not individuals. Every sample is also listed in the regions analyses,
+- samples: every VCF sample; a BioSample accession where a link gives one (dgva_extraction.biosample_lookup),
+  otherwise a bioSampleObject; pseudo-samples say they are not individuals. Every sample is also listed in the regions analyses,
   which need one (eva-sub-cli doesn't compare the sample names of an allele_frequency analysis).
 
 What eva-sub-cli can't hold is listed in `<study>.metadata_losses.tsv`, for the DGVa JSON.
@@ -22,9 +22,9 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set
 
-from dgva_extraction.biosamples import BioSampleLookup
-from dgva_extraction.experiments import CALLING_TYPES, Descriptions, description_sort_key
-from dgva_extraction.samples import SAMPLE, SAMPLESET, unspecified_name
+from dgva_extraction.biosample_lookup import BioSampleLookup
+from dgva_extraction.experiment_descriptions import CALLING_TYPES, Descriptions, description_sort_key
+from dgva_extraction.sample_routing import SAMPLE, SAMPLESET, unspecified_name
 
 SCHEMA_URL = 'https://raw.githubusercontent.com/EBIvariation/eva-sub-cli/refs/tags/v0.7.1/eva_sub_cli/etc/eva_schema.json'
 # eva-sub-cli compares the text with whitespace collapsed and case ignored (semantic_metadata.DATA_ACCESS_STATEMENT).
@@ -153,7 +153,7 @@ class Assembly:
 def write_reference_subset(fasta_path, names: Iterable[str], output_path):
     """Copy the named sequences of an indexed FASTA, as they are, to a new FASTA (eva-sub-cli's INSDC check of a
     whole genome takes an hour or more: docs/edge-cases.md, section 1f). Returns the names not found."""
-    from dgva_extraction.reference import FastaReference, build_fai
+    from dgva_extraction.reference_genome import FastaReference, build_fai
     reference = FastaReference(fasta_path)
     missing = []
     try:

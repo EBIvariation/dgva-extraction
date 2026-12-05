@@ -10,7 +10,7 @@ docs/edge-cases.md. In short:
 - each call carries its experiment description (its calls analysis and VCF), its validations, its samples and
   samplesets, zygosity and copy number;
 - a variant with several placements is planned first (placement_plans);
-- the ways particular studies store their data are handled in edge_cases.
+- the ways particular studies store their data are handled in study_edge_cases.
 """
 import heapq
 import itertools
@@ -18,14 +18,15 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, Iterator, List, Optional
 
-from dgva_extraction.edge_cases import (SIGNED_CI_STUDIES, has_signed_confidence_intervals, placement_identity,
+from dgva_extraction.study_edge_cases import (SIGNED_CI_STUDIES, has_signed_confidence_intervals, placement_identity,
                                         reference_repeat_exclusion, repeats)
-from dgva_extraction.experiments import CALLING_TYPES, description_sort_key
-from dgva_extraction.fields import ExtractionError, info_from_row, only, single
-from dgva_extraction.keys import SymbolicAlleles
-from dgva_extraction.lookups import StudyLookups
+from dgva_extraction.experiment_descriptions import CALLING_TYPES, description_sort_key
+from dgva_extraction.extraction_errors import ExtractionError
+from dgva_extraction.info_fields import info_from_row, only, single
+from dgva_extraction.vcf_definitions import SymbolicAlleles
+from dgva_extraction.study_lookups import StudyLookups
 from dgva_extraction.placement_plans import PlacementPlan, plan_multi_placements
-from dgva_extraction.record import ConfidenceInterval, RecordKind, VariantRecord, is_so_id, normalise_so_term
+from dgva_extraction.variant_record import ConfidenceInterval, RecordKind, VariantRecord, is_so_id, normalise_so_term
 
 NO_POSITION_METHODS = frozenset({'Remap failed', 'Submitted without placement on assembly',
                                  'Submitted on non-INSDC assembly'})
@@ -304,7 +305,7 @@ class StudyReader:
     # --- INFO values ---
 
     def _info(self, accession, row, group, parents, is_call):
-        """The field table (fields.FIELDS), then the values with a rule of their own and the per-study lookups."""
+        """The field table (info_fields.FIELDS), then the values with a rule of their own and the per-study lookups."""
         info = info_from_row(accession, row, is_call)
         mutation_order = self._mutation_order(accession, row, group, parents)
         if mutation_order:

@@ -1,6 +1,6 @@
 import pytest
 
-from dgva_extraction.biosamples import BioSampleLookup, BioSampleMatch
+from dgva_extraction.biosample_lookup import BioSampleLookup, BioSampleMatch
 
 
 class FakeBioSamples:

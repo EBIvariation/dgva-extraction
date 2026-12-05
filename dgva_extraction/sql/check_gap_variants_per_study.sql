@@ -1,4 +1,4 @@
--- dgva-extraction checks, step "gaps": for one study, how many of its calls and regions carry each
+-- dgva-extraction checks, step "gaps" (ticket 18): for one study, how many of its calls and regions carry each
 -- variant-level gap field. Allele frequencies are counted from study_allele_frequencies.sql (ALLELE_FREQUENCY has no
 -- index, so a per-call probe would scan it).
 -- The submitted type differs when it differs from DGVa's type beyond case, spaces, hyphens and underscores, as the

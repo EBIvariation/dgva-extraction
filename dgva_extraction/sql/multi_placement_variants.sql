@@ -1,4 +1,4 @@
--- The variants of one study with two or more submitted placements on one assembly, with what
+-- Ticket 10, point 4: the variants of one study with two or more submitted placements on one assembly, with what
 -- decides how they are written: their type, coordinates, placement rank, breakpoint order (From/To) and strand.
 -- The reader reads this before study_records.sql (a few thousand rows at most: 58,284 variants in nstd115) and plans
 -- each variant: a breakend pair, single breakends, one record spanning two breakpoints, or records linked by EVENT.

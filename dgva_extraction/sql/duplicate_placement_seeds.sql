@@ -1,4 +1,4 @@
--- Duplicate IDs: variants with a submitted placement ranked NotBest, i.e. a variant that
+-- Ticket 10, open point 4 (duplicate IDs): variants with a submitted placement ranked NotBest, i.e. a variant that
 -- DGVa also placed elsewhere on an assembly it was submitted on. dgva-extraction duplicate-placements reads a few of
 -- these and stops; it then reads every placement of each one with variant_placements.sql.
 -- One study at a time, so that the study index drives the query: over all studies it reads the whole rank table

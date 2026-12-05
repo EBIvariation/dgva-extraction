@@ -1,4 +1,4 @@
--- Duplicate IDs: the variants of one study with two or more submitted placements on one
+-- Ticket 10, open point 4 (duplicate IDs): the variants of one study with two or more submitted placements on one
 -- assembly, whatever their rank, grouped by type and by what VAR_PLAC_BREAKPOINT_ORDER says about their placements:
 -- how many placements have a breakpoint order, and the lowest and highest value; the same for the strand, and how
 -- many placements are on the minus strand, or have strand 'not reported'. It tells whether the breakpoint

@@ -1,4 +1,4 @@
--- The phenotype links of one study's calls (VARIANT_CALL_PHENOTYPE -> PHENOTYPE_CV), merged into the records
+-- Ticket 20: the phenotype links of one study's calls (VARIANT_CALL_PHENOTYPE -> PHENOTYPE_CV), merged into the records
 -- by accession. Up to 77 per call (nstd37), so not a per-row subquery. Terms flagged INVALID in PHENOTYPE_CV are kept:
 -- they are what the submitter gave. Probes the index on the call accession; 102 k rows for nstd37.
 -- Binds: study (a study accession).

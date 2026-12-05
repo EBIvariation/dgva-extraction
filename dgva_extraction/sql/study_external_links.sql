@@ -1,5 +1,5 @@
--- The external links of one study's calls (VARIANT_CALL_EXT_LINK -> EXTERNAL_LINK), merged into the records
--- by accession. Links flagged INVALID are kept and counted by the reader. VARIANT_CALL_EXT_LINK has
+-- Ticket 20: the external links of one study's calls (VARIANT_CALL_EXT_LINK -> EXTERNAL_LINK), merged into the records
+-- by accession. Links flagged INVALID are kept (decided 2026-12-04) and counted by the reader. VARIANT_CALL_EXT_LINK has
 -- no index on the call accession: one scan (540 k rows) per study, joined to the study's variants.
 -- Binds: study (a study accession).
 SELECT DISTINCT

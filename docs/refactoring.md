@@ -167,37 +167,59 @@ the module instead (`reader.py`, "field table"). This is done alongside each can
 
 ## Status (2026-12-05)
 
-Every chosen candidate is done, on the branch `ticket26-refactor` (not committed). 574 tests pass (569 plus 5 new, in
-`tests/test_extraction.py`: the file layout and the field table), and pyflakes is clean.
+Every chosen candidate is done, on the branch `ticket26-refactor`; the first part is in commit `6b7c4c0`, and the
+rest is uncommitted. 574 tests pass (569 plus 5 new, in `tests/test_study_extraction.py`: the file layout and the
+field table), and pyflakes is clean.
 
 | Function | Before (lines, `if`s) | After |
 |---|---|---|
 | `VcfLineBuilder.build` | 136, 33 | 34, 5, plus one method per representation and `_svlen` |
-| `cli.extract` | 117, 11 | 19, 0; the routing is in `extraction.StudyExtraction` |
+| `cli.extract` | 117, 11 | 19, 0; the routing is in `study_extraction.StudyExtraction` |
 | `StudyReader._placement_record` | 76, 17 | 30, 5 |
-| `_annotation_info` + `_gap_info` + `_region_text` | 51 + 26 + 10, 25 | `fields.FIELDS` (13 entries) and `_info` (24, 7) |
+| `_annotation_info` + `_gap_info` + `_region_text` | 51 + 26 + 10, 25 | `info_fields.FIELDS` (13 entries) and `_info` (24, 7) |
 | `_plan_variant` | 64, 10 | four planners in `placement_plans.PLANNERS` |
 | `MetadataBuilder.analysis` | 57, 7 | 20, 3, plus `_regions_analysis` and `_calls_analysis` |
 
-New modules:
-- `fields.py`: the field table, `single()` and `only()`;
-- `lookups.py`: `StudyLookups`;
-- `edge_cases.py`: one function per study-specific rule;
-- `placement_plans.py`;
-- `extraction.py`: `StudyExtraction`;
-- `check_steps.py`;
-- `reports.py`.
-
-`cli.py` went from 672 to 288 lines and `reader.py` from 870 to 506. The package as a whole grew from 4,301 to
-4,597 lines (docstrings, imports and the small types: `Field`, `Alleles`, `Repeats`). The tests are the same size;
+`cli.py` went from 672 to 288 lines and the reader from 870 to 506. The package as a whole grew from 4,301 to about
+4,600 lines (docstrings, imports and the small types: `Field`, `Alleles`, `Repeats`). The tests are the same size;
 their shared builders are in `tests/factories.py`.
+
+**Module names (decided 2026-12-05):** the modules have two-word names where one word was vague. The test files of
+renamed modules follow (`test_reader.py` → `test_study_reader.py`, and so on).
+
+| Before | After |
+|---|---|
+| `reader.py`, `record.py`, `extraction.py`, `lookups.py` | `study_reader.py`, `variant_record.py`, `study_extraction.py`, `study_lookups.py` |
+| `biosamples.py`, `database.py`, `experiments.py`, `reference.py` | `biosample_lookup.py`, `database_connection.py`, `experiment_descriptions.py`, `reference_genome.py` |
+| `fields.py`, `samples.py`, `keys.py`, `metadata.py` | `info_fields.py`, `sample_routing.py`, `vcf_definitions.py`, `submission_metadata.py` |
+| `checks.py`, `check_steps.py`, `edge_cases.py`, `reports.py` | `check_summaries.py`, `check_queries.py`, `study_edge_cases.py`, `report_helpers.py` |
+| `ExtractionError` in `fields.py` | `extraction_errors.py` |
+
+Unchanged: `vcf_writer.py`, `placement_plans.py`, `cli.py`, `config.py` and `genotype.py`.
 
 The changes visible outside the code are:
 - Two error messages now use the shared wording: reference repeat counts and allele counts ("several … that
   disagree"). Neither is written to an output file.
-- `tests/test_edge_cases_list.py` now also scans `edge_cases.py` and `extraction.py`. It finds the same set of
-  reasons as before the refactor.
+- `tests/test_edge_cases_list.py` now also scans `study_edge_cases.py` and `study_extraction.py`. It finds the same set
+  of reasons as before the refactor.
 - Output strings that mention a sprint or a date are unchanged, because they are part of the output: the losses file
   and the checks summary.
+- **The SQL files are byte-identical to `main`.** X1 first reworded their comments too. Oracle treats comments as
+  part of the query text, so every query was parsed again and could get a new execution plan. In the first comparison
+  run, `nstd106` and `estd1` hung waiting for their first placement rows (38 minutes and 3 h 50 min, against 11 and
+  5 minutes in the baseline). With the original text they took 38 s and 292 s. The comment changes were reverted;
+  the history in SQL comments stays until it can be removed with each query timed again, as the ticket requires.
 
-**Left to do:** run `compare.py` between the golden output and the refactored code (in progress).
+### Regression result
+
+The refactored code (before the renames) and the golden output from `main` were compared on the 35 study-assemblies:
+**15,323 files compared, no difference in content.** That covers every VCF, statistics file and side list, the
+metadata JSON and submission directories of the 20 studies that have one, and the 4 `annotations` checks.
+- The only two differences are the directory form in the `vcf_mapping_file.csv` of `nstd84` and `nstd94` (relative
+  instead of absolute). Their metadata was re-run by hand after the disk filled up during the run (each human study's
+  submission directory holds a 2.7 GB FASTA); apart from the directory the files are identical.
+- `nstd2` fails in both runs (`NT_` contigs missing from the local reference), and the metadata of the 11 studies on
+  RefSeq-only assemblies is refused in both, as decided in ticket 19.
+- **After the renames:** five varied study-assemblies (`nstd83`, `nstd133`, `estd237`, `nstd114`, `estd192`) were
+  extracted again: 820 files, no difference. The `nstd84` and `nstd94` metadata above was also written by the renamed
+  code.

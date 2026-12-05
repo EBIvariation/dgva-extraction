@@ -1,4 +1,4 @@
--- dgva-extraction checks, step "experiments": every experiment with what describes it (type,
+-- dgva-extraction checks, step "experiments" (ticket 10, point 5): every experiment with what describes it (type,
 -- method type, analysis type, detection method, platform), one row per combination, and whether it has calls (one
 -- index probe on VARIANT_CALL_EXPERIMENT.EXPERIMENT_ID per experiment). Small tables: 761 experiments. Fast.
 -- Binds: none.

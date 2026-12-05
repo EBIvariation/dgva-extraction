@@ -3,9 +3,10 @@ import os
 
 import pytest
 
-from dgva_extraction.extraction import StudyExtraction
-from dgva_extraction.fields import ExtractionError, info_from_row
-from dgva_extraction.samples import VcfSample
+from dgva_extraction.study_extraction import StudyExtraction
+from dgva_extraction.extraction_errors import ExtractionError
+from dgva_extraction.info_fields import info_from_row
+from dgva_extraction.sample_routing import VcfSample
 from factories import call, region
 
 

@@ -1,4 +1,4 @@
--- dgva-extraction checks, step "samples": the distinct copy numbers of one study's calls, with their
+-- dgva-extraction checks, step "samples" (ticket 17): the distinct copy numbers of one study's calls, with their
 -- number of calls. COPY_NUMBER is text: values that aren't one number (nstd37: '5,6') can't go in CN as they are.
 -- Withdrawn variants left out. Reads every copy number of the study: run outside busy hours for the large studies.
 -- Binds: study (a study accession).

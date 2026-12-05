@@ -4,10 +4,10 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-from dgva_extraction.edge_cases import informative_breakpoint_orders
-from dgva_extraction.experiments import Descriptions
-from dgva_extraction.fields import ExtractionError
-from dgva_extraction.samples import StudySamples
+from dgva_extraction.study_edge_cases import informative_breakpoint_orders
+from dgva_extraction.experiment_descriptions import Descriptions
+from dgva_extraction.extraction_errors import ExtractionError
+from dgva_extraction.sample_routing import StudySamples
 
 # One INFO key per supporting sequence type (VAR_CALL_SUPPORT_EXT_LINK.SEQUENCE_TYPE); another type fails the study.
 SEQUENCE_LINK_KEYS = {
@@ -55,7 +55,7 @@ class StudyLookups:
     links: Dict[str, Dict[str, List[str]]] = field(default_factory=dict)
     # accession -> 'AC'/'AN' -> values; more than one fails the call.
     allele_counts: Dict[str, Dict[str, List[int]]] = field(default_factory=dict)
-    # accession -> {parent region: order}, the orders that carry information (edge_cases).
+    # accession -> {parent region: order}, the orders that carry information (study_edge_cases).
     breakpoint_orders: Dict[str, Dict[str, int]] = field(default_factory=dict)
 
     @classmethod

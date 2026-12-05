@@ -2,7 +2,7 @@
 import pytest
 
 from dgva_extraction.config import ConfigurationError, database_config, load_config
-from dgva_extraction.database import DgvaDatabase, WritePrivilegeError, find_write_privileges, load_sql
+from dgva_extraction.database_connection import DgvaDatabase, WritePrivilegeError, find_write_privileges, load_sql
 
 def privilege(kind, privilege, owner=None, object_name=None, grantee='USER'):
     return {'privilege_kind': kind, 'grantee_kind': 'SESSION' if kind == 'SYSTEM' else grantee,

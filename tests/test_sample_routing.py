@@ -2,7 +2,7 @@
 import pytest
 
 from dgva_extraction.genotype import GenotypeError, PloidyMap
-from dgva_extraction.samples import SampleError, SampleRouter, StudySamples, file_name_part, unspecified_name
+from dgva_extraction.sample_routing import SampleError, SampleRouter, StudySamples, file_name_part, unspecified_name
 from factories import call
 
 
@@ -40,7 +40,7 @@ ROWS = [link('sample', 1, 'S1'), link('sample', 2, 'S2'), link('sampleset', 7, '
 
 
 def test_study_without_links_has_no_sample_and_refuses_a_total_copy_number():
-    from dgva_extraction.samples import CopyNumberError
+    from dgva_extraction.sample_routing import CopyNumberError
     route = router([unspecified(10)])
     assert route.study_samples.samples == [] and not route.study_samples.has_links
     [(name, record)] = route.per_sample_records(call())
@@ -113,7 +113,7 @@ def test_names():
 
 @pytest.mark.parametrize('value', ['NA', '', 'nan', '2,x'])
 def test_copy_numbers_that_are_not_one_number_are_errors(value):
-    from dgva_extraction.samples import CopyNumberError
+    from dgva_extraction.sample_routing import CopyNumberError
     with pytest.raises(CopyNumberError, match='is not a number'):
         router(ROWS).per_sample_records(call(call_samples=('S1',), copy_number=value))
 
@@ -133,7 +133,7 @@ def test_allele_specific_copy_numbers_follow_vcf_section_5_6(text, alleles, gt, 
 
 
 def test_allele_copy_numbers_must_match_the_ploidy():
-    from dgva_extraction.samples import CopyNumberError
+    from dgva_extraction.sample_routing import CopyNumberError
     with pytest.raises(CopyNumberError, match='3 allele copy numbers'):
         router(ROWS).per_sample_records(call(call_samples=('S1',), copy_number='1,2,3'))
     with pytest.raises(CopyNumberError, match='ploidy 1'):

@@ -1,4 +1,4 @@
--- The study's contacts, for submitterDetails: the submitter first, then the first, senior and other
+-- Ticket 19: the study's contacts, for submitterDetails: the submitter first, then the first, senior and other
 -- authors. Small table.
 -- Binds: study (a study accession).
 SELECT sc.study_contact_id, sc.contact_role, sc.first_name, sc.last_name, sc.contact_email, sc.contact_phone,

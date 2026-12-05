@@ -4,7 +4,7 @@ import filecmp
 import pytest
 
 from conftest import vcf_validator_errors
-from dgva_extraction import check_steps, cli
+from dgva_extraction import check_queries, cli
 from factories import FakeSession, experiment_row, placement_row
 
 
@@ -235,4 +235,4 @@ def test_duplicate_placements_lists_every_placement_and_how_they_differ(tmp_path
 ])
 def test_describe_duplicates(places, expected):
     rows = [placement(i, 'NotBest', chromosome, start, stop) for i, (chromosome, start, stop) in enumerate(places)]
-    assert check_steps.describe_duplicates(rows) == expected
+    assert check_queries.describe_duplicates(rows) == expected

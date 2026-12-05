@@ -3,9 +3,9 @@ import json
 
 import pytest
 
-from dgva_extraction.biosamples import BioSampleLookup
-from dgva_extraction.experiments import Descriptions
-from dgva_extraction.metadata import (CURATION, DATA_ACCESS_STATEMENT, GENOTYPING_BY_ARRAY, GENOTYPING_BY_SEQUENCING,
+from dgva_extraction.biosample_lookup import BioSampleLookup
+from dgva_extraction.experiment_descriptions import Descriptions
+from dgva_extraction.submission_metadata import (CURATION, DATA_ACCESS_STATEMENT, GENOTYPING_BY_ARRAY, GENOTYPING_BY_SEQUENCING,
                                       WHOLE_GENOME_SEQUENCING, Assembly, MetadataBuilder, MetadataError,
                                       StudyMetadataRows, experiment_type, read_vcf, write_reference_subset)
 
@@ -234,7 +234,7 @@ def test_json_is_serialisable(tmp_path):
 
 
 def test_refseq_only_assembly_is_refused(tmp_path):
-    from dgva_extraction.metadata import RefSeqOnlyAssembly
+    from dgva_extraction.submission_metadata import RefSeqOnlyAssembly
     report = tmp_path / 'report.txt'
     report.write_text('# Assembly name:  NCBI36\n# Taxid:          9606\n'
                       '# RefSeq assembly accession: GCF_000001405.12\n')

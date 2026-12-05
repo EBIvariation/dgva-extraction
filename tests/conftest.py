@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from dgva_extraction.reference import FastaReference, Genome
+from dgva_extraction.reference_genome import FastaReference, Genome
 
 # Two small chromosomes. chr1 has an IUPAC code (R) at position 61 and lower-case bases at 121-130.
 CHR1 = ('ACGTACGTAC' * 6 + 'R' + 'TTGCATGCA' + 'GGCCAATTGG' * 5 + 'acgtacgtac' + 'ACGTTGCA' * 5 + 'TGCA' * 5)

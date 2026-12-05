@@ -1,4 +1,4 @@
--- The study's samplesets, for their pseudo-samples: name, size, type, sex, population, description, organism.
+-- Ticket 19: the study's samplesets, for their pseudo-samples: name, size, type, sex, population, description, organism.
 -- Phenotype descriptions: metadata_sampleset_phenotypes.sql. Small tables.
 -- Binds: study (a study accession).
 SELECT ss.sampleset_id, CAST(ss.submitter_sampleset_id AS VARCHAR(4000)) AS submitter_sampleset_id, ss.sampleset_name,

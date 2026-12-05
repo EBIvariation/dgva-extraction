@@ -1,16 +1,16 @@
 """The database side of the off-hours checks and investigations: each step runs its queries, writes its TSV, and
-returns its summary lines (computed by dgva_extraction.checks, which stays independent of the database)."""
+returns its summary lines (computed by dgva_extraction.check_summaries, which stays independent of the database)."""
 import os
 import time
 
 from ebi_eva_common_pyutils.logger import logging_config as log_cfg
 
-from dgva_extraction import checks
-from dgva_extraction.keys import SymbolicAlleles
-from dgva_extraction.reader import placement_class
-from dgva_extraction.record import is_so_id
-from dgva_extraction.reports import write_rows
-from dgva_extraction.samples import CopyNumberError, SampleError, StudySamples, parse_copy_number
+from dgva_extraction import check_summaries
+from dgva_extraction.vcf_definitions import SymbolicAlleles
+from dgva_extraction.study_reader import placement_class
+from dgva_extraction.variant_record import is_so_id
+from dgva_extraction.report_helpers import write_rows
+from dgva_extraction.sample_routing import CopyNumberError, SampleError, StudySamples, parse_copy_number
 
 logger = log_cfg.get_logger(__name__)
 
@@ -93,7 +93,7 @@ def duplicate_placements(database, args):
 def _check_descriptions(database, context, output_dir):
     """The merged experiment descriptions, read once (a fast query on small tables)."""
     if 'descriptions' not in context:
-        descriptions = checks.Descriptions.from_rows(database.stream('check_experiment_descriptions', {}))
+        descriptions = check_summaries.Descriptions.from_rows(database.stream('check_experiment_descriptions', {}))
         rows = list(descriptions.rows())
         write_rows(os.path.join(output_dir, 'experiment_descriptions.tsv'), list(rows[0]) if rows else [], rows)
         context['descriptions'] = descriptions
@@ -108,8 +108,8 @@ def _check_list_studies(database, args, context):
              f'{sum(1 for row in rows if (row["submitted_placements"] or 0) > 0)} study-assemblies with submitted '
              f'placements; {submitted} submitted variants.']
     if not args.study:
-        verdict = 'matches' if submitted == checks.SPRINT2_SUBMITTED_VARIANTS else '**differs from**'
-        lines.append(f'- The total {verdict} sprint 2\'s {checks.SPRINT2_SUBMITTED_VARIANTS}.')
+        verdict = 'matches' if submitted == check_summaries.SPRINT2_SUBMITTED_VARIANTS else '**differs from**'
+        lines.append(f'- The total {verdict} sprint 2\'s {check_summaries.SPRINT2_SUBMITTED_VARIANTS}.')
     return lines
 
 
@@ -154,17 +154,17 @@ def _check_calls_per_experiment(database, args, context):
     write_rows(os.path.join(args.output_dir, 'calls_per_experiment.tsv'),
                ['study_accession', 'assembly_accession', 'experiment_id', 'description_id', 'calls', 'placements'],
                rows)
-    analyses = checks.calls_analyses(rows, descriptions)
+    analyses = check_summaries.calls_analyses(rows, descriptions)
     write_rows(os.path.join(args.output_dir, 'calls_analyses.tsv'),
                ['study_accession', 'assembly_accession', 'description_id', 'calls'],
                [{'study_accession': study, 'assembly_accession': assembly, 'description_id': description,
                  'calls': calls} for (study, assembly, description), calls in sorted(analyses.items())])
-    return checks.calls_analyses_summary(analyses, len(studies))
+    return check_summaries.calls_analyses_summary(analyses, len(studies))
 
 
 def _check_validations(database, args, context):
     descriptions = _check_descriptions(database, context, args.output_dir)
-    summary = checks.validation_summary(database.stream('check_multiple_validations', {}), descriptions)
+    summary = check_summaries.validation_summary(database.stream('check_multiple_validations', {}), descriptions)
     write_rows(os.path.join(args.output_dir, 'validation_examples.tsv'),
                ['accession', 'study_accession', 'validations', 'several_descriptions', 'mixed_results'],
                summary.examples)
@@ -214,7 +214,7 @@ def _check_samples(database, args, context):
     # or not a number (the study fails).
     write_rows(os.path.join(args.output_dir, 'copy_numbers_not_one_number.tsv'),
                ['study_accession', 'copy_number', 'copy_number_kind', 'calls'], copy_number_rows)
-    return checks.samples_summary(rows, copy_number_rows)
+    return check_summaries.samples_summary(rows, copy_number_rows)
 
 
 def _check_gaps(database, args, context):
@@ -233,10 +233,10 @@ def _check_gaps(database, args, context):
         row['calls_with_disagreeing_allele_frequencies'] = len(frequencies) - row['calls_with_allele_frequency']
         rows.append(row)
         logger.info(f'gaps: {study} ({number}/{len(studies)}), {time.time() - started:.1f} s')
-    columns = list(checks.GAP_COLUMNS)
+    columns = list(check_summaries.GAP_COLUMNS)
     write_rows(os.path.join(args.output_dir, 'gap_fields_per_study.tsv'), columns,
                [{column: row.get(column, 0) for column in columns} for row in rows])
-    return checks.gaps_summary(rows)
+    return check_summaries.gaps_summary(rows)
 
 
 def _check_annotations(database, args, context):
@@ -266,10 +266,10 @@ def _check_annotations(database, args, context):
             len(counts) - len({(item['accession'], item['key_name']) for item in counts}))
         rows.append(row)
         logger.info(f'annotations: {study} ({number}/{len(studies)}), {time.time() - started:.1f} s')
-    columns = list(checks.ANNOTATION_COLUMNS)
+    columns = list(check_summaries.ANNOTATION_COLUMNS)
     write_rows(os.path.join(args.output_dir, 'annotations_per_study.tsv'), columns,
                [{column: row.get(column, 0) for column in columns} for row in rows])
-    return checks.annotations_summary(rows)
+    return check_summaries.annotations_summary(rows)
 
 
 # The check steps, in the order they run: name -> function(database, args, context) -> summary lines.

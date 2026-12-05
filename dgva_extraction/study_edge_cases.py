@@ -4,7 +4,8 @@ import re
 from collections import Counter
 from typing import NamedTuple, Optional, Tuple
 
-from dgva_extraction.fields import ExtractionError, single
+from dgva_extraction.extraction_errors import ExtractionError
+from dgva_extraction.info_fields import single
 
 # --- Confidence intervals (edge-cases.md, section 2) ---
 

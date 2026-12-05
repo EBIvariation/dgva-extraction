@@ -23,9 +23,9 @@ from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from dgva_extraction.keys import KeyTable, SymbolicAlleles, UnmappedValueError
-from dgva_extraction.record import BreakendSide, VariantRecord
-from dgva_extraction.reference import Contig, Genome, ReferenceLookupError
+from dgva_extraction.vcf_definitions import KeyTable, SymbolicAlleles, UnmappedValueError
+from dgva_extraction.variant_record import BreakendSide, VariantRecord
+from dgva_extraction.reference_genome import Contig, Genome, ReferenceLookupError
 
 
 VCF_VERSION = 'VCFv4.4'
@@ -234,7 +234,8 @@ class VcfLineBuilder:
     def _symbolic_representation(self, record, contig, allele_entry, alt_count, ci_pos, ci_end):
         """The type's symbolic allele, at the base before the start, with END, SVLEN and the keys that go with it."""
         if allele_entry.allele is None:
-            raise RecordError('no_symbolic_allele', f'{record.accession}: type {record.so_term!r} has no symbolic allele')
+            raise RecordError('no_symbolic_allele',
+                              f'{record.accession}: type {record.so_term!r} has no symbolic allele')
         symbolic = allele_entry.allele
         pos = max(record.start - 1, 1)
         ref = normalise_reference(self.genome.fetch(contig, pos, pos))

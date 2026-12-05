@@ -1,4 +1,4 @@
--- Duplicate IDs: every placement of one variant of one study, submitted or remapped, with
+-- Ticket 10, open point 4 (duplicate IDs): every placement of one variant of one study, submitted or remapped, with
 -- the variant's type, and the fields that tell the placements apart (rank, placements per assembly, assembly unit,
 -- alt status, breakpoint order, strand).
 -- Binds: variant_study_id (VARIANT_STUDY.VARIANT_STUDY_ID).

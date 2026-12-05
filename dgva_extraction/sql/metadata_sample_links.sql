@@ -1,4 +1,4 @@
--- External links of the study's samples: BioSamples (BioSD, estd215 only), Coriell, EGA, JAX, GEO.
+-- Ticket 19: external links of the study's samples: BioSamples (BioSD, estd215 only), Coriell, EGA, JAX, GEO.
 -- Binds: study (a study accession).
 SELECT sel.sample_id, el.external_db_name, el.external_db_id
 FROM dgva.dgva_sample s

@@ -1,4 +1,4 @@
--- Links of the study's experiments: external database IDs (GEO, SRA, ENA, ArrayExpress, dbGaP, PubMed)
+-- Ticket 19: links of the study's experiments: external database IDs (GEO, SRA, ENA, ArrayExpress, dbGaP, PubMed)
 -- and URLs. None is a run accession: they are study, series or experiment IDs. Small tables.
 -- Binds: study (a study accession).
 SELECT e.experiment_id, el.external_db_name, el.external_db_id, CAST(NULL AS VARCHAR(4000)) AS url

@@ -7,7 +7,7 @@ from typing import Dict, List, Optional, Tuple
 
 import yaml
 
-from dgva_extraction.record import is_so_id, normalise_so_term
+from dgva_extraction.variant_record import is_so_id, normalise_so_term
 
 VALID_TYPES = {'Integer', 'Float', 'Flag', 'Character', 'String'}
 # Characters with a special meaning in INFO and FORMAT values (VCF 4.4, section 1.2: percent encoding). ':' is a

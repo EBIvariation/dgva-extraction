@@ -13,8 +13,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-from dgva_extraction.keys import SymbolicAlleles
-from dgva_extraction.record import Breakend, BreakendSide, normalise_so_term
+from dgva_extraction.vcf_definitions import SymbolicAlleles
+from dgva_extraction.variant_record import Breakend, BreakendSide, normalise_so_term
 
 TRANSLOCATION_TERMS = frozenset({'interchromosomal_translocation', 'intrachromosomal_translocation', 'translocation'})
 COMPLEX_TERMS = frozenset({'complex_chromosomal_rearrangement'})

@@ -96,7 +96,7 @@ class VariantRecord:
     # The merged experiment description of a call (D1, G1...): which calls analysis, and so which VCF, it goes to.
     experiment_description: Optional[str] = None
     # A call's samples and samplesets (submitter IDs), zygosity and copy number: they decide the
-    # per-sample VCFs the call goes to, and its GT and CN there (dgva_extraction.samples).
+    # per-sample VCFs the call goes to, and its GT and CN there (dgva_extraction.sample_routing).
     call_samples: Tuple[str, ...] = ()
     call_samplesets: Tuple[str, ...] = ()
     zygosity: Optional[str] = None

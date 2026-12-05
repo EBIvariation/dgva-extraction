@@ -4,14 +4,15 @@ Run with `dgva-extraction checks --output-dir DIR` outside busy hours: several s
 writes a TSV and adds a section to summary.md; a step that fails is reported and the next one runs. `--study`
 restricts the per-study steps to one study, for a short trial during the day.
 
-This module holds the analysis, independent of the database; dgva_extraction.check_steps runs the queries.
+This module holds the analysis, independent of the database; dgva_extraction.check_queries runs the queries.
 """
 import itertools
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Tuple
 
-from dgva_extraction.experiments import CALLING_TYPES, Descriptions  # noqa: F401 (Descriptions: re-exported)
+# Descriptions is re-exported: the checks and their tests use it from here.
+from dgva_extraction.experiment_descriptions import CALLING_TYPES, Descriptions  # noqa: F401
 
 # Submitted variants counted by the schema analysis (reference/dgva-oracle-schema.md), to check list-studies against.
 SPRINT2_SUBMITTED_VARIANTS = 44156767

@@ -128,21 +128,21 @@ section 1d. Not run on NCBI35/36: see section 1e.
 
 | Case | Measured in sprint 2 | Check in the code |
 |---|---|---|
-| Placement method `conflict` (submitted method with a remap score) or an unknown method | 0 | `reader.placement_class()` |
-| W2: a type with no SO term, a variant missing from `VARIANT_REGION`/`VARIANT_CALL`, a region with no assertion method, an assembly missing from `GENOME_ASSEMBLY` | 0 | `reader.py`, placement check (`_check_placement()`) |
-| `CI_START`/`CI_STOP` with the wrong sign for the study (signed in `estd219`, unsigned elsewhere) | 0 | `reader.py` and `edge_cases.SIGNED_CI_STUDIES` |
-| Both CI sets (`CIPOS*`/`CIEND*` and `CI_START`/`CI_STOP`) on one placement | 0 | `reader.py`, confidence intervals |
-| Duplicated rows that disagree. The CI and allele tables have no primary key. | not counted | `reader.py`, one row per placement |
-| A parent region in another study | 0 | `reader.py`, parent regions |
-| A call with no experiment, with several, with one outside its study, or with one that is neither discovery nor genotyping (ticket 16) | not counted per call; the off-hours check found no calls on an unknown experiment | `reader.py`, call experiment |
-| A validation by an experiment outside the study, or with no result (ticket 16) | not counted | `reader.py`, validations |
-| Allele frequencies of one call that disagree. `ALLELE_FREQUENCY` has no primary key: 2 or 3 identical rows per call in 4 studies (ticket 18) | 0 (2026-12-04) | `fields.only()` |
-| A mutation order both in the call's regions and on its placement, or two orders for one region (ticket 18) | not counted; `estd192` only has either | `reader.py`, mutation order |
-| A repeat count that is neither `[unit]count` nor a number; region counts that aren't numbers; a motif with no count (ticket 18) | 0 on 2026-12-04: all call counts are `[unit]count` (3,066,107) or `[unit]count (ref)` (1,328,521) | `edge_cases.repeats()` |
-| A region with two reference calls that disagree, a reference count that isn't `[unit]count (ref)`, or one that isn't among the region's counts (ticket 18) | not counted | `edge_cases.repeats()` |
-| Several descriptions, submitted lengths, log2 values or support counts that disagree for one variant; `AC` or `AN` values that disagree beyond the known duplicate rows; a mutation order and a breakpoint order that differ for one region (ticket 20) | `checks --step annotations` (whole database, 2026-12-04): see section 4c | `fields.FIELDS` (MIN/MAX columns), `fields.only()`, `reader.py` mutation order |
-| A submitted length or support count that isn't an integer, a log2 value that isn't a number, `is_low_quality` other than `1` (ticket 20) | 0 in the 0.1% sample of `insertion_length` (2026-12-04); not counted for the others | `fields.FIELDS` (parsers) |
-| A supporting sequence type other than the five with a key (ticket 20) | 0: the 5 types of the 2026-12-04 profile | `lookups.SEQUENCE_LINK_KEYS` |
+| Placement method `conflict` (submitted method with a remap score) or an unknown method | 0 | `study_reader.placement_class()` |
+| W2: a type with no SO term, a variant missing from `VARIANT_REGION`/`VARIANT_CALL`, a region with no assertion method, an assembly missing from `GENOME_ASSEMBLY` | 0 | `study_reader.py`, placement check (`_check_placement()`) |
+| `CI_START`/`CI_STOP` with the wrong sign for the study (signed in `estd219`, unsigned elsewhere) | 0 | `study_reader.py` and `study_edge_cases.SIGNED_CI_STUDIES` |
+| Both CI sets (`CIPOS*`/`CIEND*` and `CI_START`/`CI_STOP`) on one placement | 0 | `study_reader.py`, confidence intervals |
+| Duplicated rows that disagree. The CI and allele tables have no primary key. | not counted | `study_reader.py`, one row per placement |
+| A parent region in another study | 0 | `study_reader.py`, parent regions |
+| A call with no experiment, with several, with one outside its study, or with one that is neither discovery nor genotyping (ticket 16) | not counted per call; the off-hours check found no calls on an unknown experiment | `study_reader.py`, call experiment |
+| A validation by an experiment outside the study, or with no result (ticket 16) | not counted | `study_reader.py`, validations |
+| Allele frequencies of one call that disagree. `ALLELE_FREQUENCY` has no primary key: 2 or 3 identical rows per call in 4 studies (ticket 18) | 0 (2026-12-04) | `info_fields.only()` |
+| A mutation order both in the call's regions and on its placement, or two orders for one region (ticket 18) | not counted; `estd192` only has either | `study_reader.py`, mutation order |
+| A repeat count that is neither `[unit]count` nor a number; region counts that aren't numbers; a motif with no count (ticket 18) | 0 on 2026-12-04: all call counts are `[unit]count` (3,066,107) or `[unit]count (ref)` (1,328,521) | `study_edge_cases.repeats()` |
+| A region with two reference calls that disagree, a reference count that isn't `[unit]count (ref)`, or one that isn't among the region's counts (ticket 18) | not counted | `study_edge_cases.repeats()` |
+| Several descriptions, submitted lengths, log2 values or support counts that disagree for one variant; `AC` or `AN` values that disagree beyond the known duplicate rows; a mutation order and a breakpoint order that differ for one region (ticket 20) | `checks --step annotations` (whole database, 2026-12-04): see section 4c | `info_fields.FIELDS` (MIN/MAX columns), `info_fields.only()`, `study_reader.py` mutation order |
+| A submitted length or support count that isn't an integer, a log2 value that isn't a number, `is_low_quality` other than `1` (ticket 20) | 0 in the 0.1% sample of `insertion_length` (2026-12-04); not counted for the others | `info_fields.FIELDS` (parsers) |
+| A supporting sequence type other than the five with a key (ticket 20) | 0: the 5 types of the 2026-12-04 profile | `study_lookups.SEQUENCE_LINK_KEYS` |
 
 ## 3. Not written; on the side list
 
@@ -210,7 +210,7 @@ Needs `VARIANT_CALL_EXPERIMENT` (one experiment per call), `VARIANT_CALL_VALIDAT
 ### 4b3. Metadata JSON: what eva-sub-cli can't hold (sprint 4, ticket 19, 2026-12-04)
 
 `dgva-extraction metadata` writes `<study>.metadata_losses.tsv` (study, section, item, detail) next to
-`metadata.json`. These are the inputs for the DGVa JSON of ticket 21. Rules: `docs/vcf-representation.md`, "Metadata
+`submission_metadata.json`. These are the inputs for the DGVa JSON of ticket 21. Rules: `docs/vcf-representation.md`, "Metadata
 JSON".
 
 | Case | Studies | What the metadata does | Ticket 21 |

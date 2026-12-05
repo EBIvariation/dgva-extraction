@@ -3,10 +3,11 @@ from collections import Counter
 
 import pytest
 
-from dgva_extraction.keys import SymbolicAlleles
+from dgva_extraction.vcf_definitions import SymbolicAlleles
 from dgva_extraction.placement_plans import chromosome_sort_key, plan_multi_placements
-from dgva_extraction.reader import ExtractionError, StudyReader, placement_class, study_side_list
-from dgva_extraction.record import Breakend, BreakendSide, ConfidenceInterval, RecordKind
+from dgva_extraction.extraction_errors import ExtractionError
+from dgva_extraction.study_reader import StudyReader, placement_class, study_side_list
+from dgva_extraction.variant_record import Breakend, BreakendSide, ConfidenceInterval, RecordKind
 from factories import DEFAULT_EXPERIMENTS, FakeDatabase, experiment_row, placement_row
 
 

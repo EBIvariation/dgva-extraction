@@ -4,7 +4,8 @@ The files are:
 - <study>_<assembly>.regions.vcf for the regions;
 - <study>_<assembly>[_<description>].calls.vcf for the calls, one per experiment description when the study has
   several;
-- <...>.<sample>.calls.vcf instead, one per sample, when the calls have samples (dgva_extraction.samples decides).
+- <...>.<sample>.calls.vcf instead, one per sample, when the calls have samples (dgva_extraction.sample_routing
+  decides).
 
 A writer is created when its first record comes. One refused record fails the study: no VCF is written.
 """
@@ -14,10 +15,11 @@ import time
 from ebi_eva_common_pyutils.logger import logging_config as log_cfg
 
 from dgva_extraction.genotype import GenotypeError, PloidyMap
-from dgva_extraction.reader import ExtractionError, write_side_list
-from dgva_extraction.reference import ReferenceLookupError
-from dgva_extraction.reports import peak_memory_mb, write_rows
-from dgva_extraction.samples import CopyNumberError, SampleRouter, VcfSample, file_name_part
+from dgva_extraction.extraction_errors import ExtractionError
+from dgva_extraction.study_reader import write_side_list
+from dgva_extraction.reference_genome import ReferenceLookupError
+from dgva_extraction.report_helpers import peak_memory_mb, write_rows
+from dgva_extraction.sample_routing import CopyNumberError, SampleRouter, VcfSample, file_name_part
 from dgva_extraction.vcf_writer import HandlePool, StudyVcfWriter, VcfLineBuilder
 
 logger = log_cfg.get_logger(__name__)
