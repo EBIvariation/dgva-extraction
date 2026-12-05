@@ -1,28 +1,28 @@
--- Ticket 13.2: the records of one study on one assembly.
+-- The records of one study on one assembly.
 -- Every placement on the assembly that is not remapped and not in the no-position class, of every non-withdrawn
 -- variant of the study. That includes the "conflict" and "other method" placements (none expected): the reader fails
 -- the study if one appears, instead of converting it. Placements with no start or no chromosome are returned too; the
 -- reader puts them on the side list (W3).
 -- Types, SO terms, assertion methods and the assembly are left-joined so that a missing one (W2) reaches the reader,
 -- which fails the study, instead of the row silently disappearing as in the legacy exporter.
--- One row per placement, parent region (LINKED_VARIANT) and validation (VARIANT_CALL_VALIDATION, ticket 16): a
+-- One row per placement, parent region (LINKED_VARIANT) and validation (VARIANT_CALL_VALIDATION): a
 -- placement with several parents or validations has several rows. The CIPOS*/CIEND* tables have no primary key, so a
 -- duplicated CI row also repeats the placement; the reader checks that repeated rows agree. Rows of one placement are
 -- consecutive.
--- A call's experiment (VARIANT_CALL_EXPERIMENT, ticket 16) decides its calls analysis. One per call is expected; a
+-- A call's experiment (VARIANT_CALL_EXPERIMENT) decides its calls analysis. One per call is expected; a
 -- call with none or several fails the study in the reader.
--- A call's samples and samplesets (ticket 17) decide its per-sample VCFs; its zygosity and copy number give GT and CN.
+-- A call's samples and samplesets decide its per-sample VCFs; its zygosity and copy number give GT and CN.
 -- They are read with per-call subqueries (index probes), not joins: joining the four tables made Oracle choose a plan
 -- that took 195 s instead of 15 s for nstd37. Each gives a count and one name (MIN); the calls with several samples
 -- or samplesets are listed by study_multi_link_calls.sql. MIN and MAX of the zygosity and of the copy number differ
 -- when a call has several values that disagree: the reader fails the study. The submitter IDs are cast to text, as in
 -- study_call_samples.sql, so that numeric IDs match the sample list.
--- The gap fields (ticket 18) are per-placement (HGVS, rank, cytoband, alt status, mutation order), per-call (sequence,
+-- The gap fields are per-placement (HGVS, rank, cytoband, alt status, mutation order), per-call (sequence,
 -- repeat count) and per-region (repeat counts and motif) lookups, in tables with one row per key (primary key). They
 -- are subqueries: as joins, nstd83 took 17 s instead of 1 s. ALLELE_FREQUENCY has no index, so a per-row lookup scans
 -- it: study_allele_frequencies.sql reads it once per study. The mutation order of a call within each parent region
 -- (LINKED_VARIANT_MUTATION_ORDER) varies with the parent row.
--- The variant annotations (ticket 20) are per-variant (submitter ID, description, attributes) and per-call
+-- The variant annotations are per-variant (submitter ID, description, attributes) and per-call
 -- (clinical significance, origin, phenotype description) lookups through indexes on the accession. Clinical significance,
 -- origin and phenotype description have one row per call (checked on 2026-12-04, whole tables): MIN only. The
 -- description and the attributes have no key: MIN and MAX differ when a variant has values that disagree, and the

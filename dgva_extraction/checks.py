@@ -1,20 +1,19 @@
-"""Off-hours checks (sprint 3, tickets 10 and 13): what the full scans tell about the database, as files and a summary.
+"""Off-hours checks: what the full scans tell about the database, as files and a summary.
 
 Run with `dgva-extraction checks --output-dir DIR` outside busy hours: several steps read whole tables. Each step
 writes a TSV and adds a section to summary.md; a step that fails is reported and the next one runs. `--study`
 restricts the per-study steps to one study, for a short trial during the day.
 
-This module holds the analysis, independent of the database; dgva_extraction.cli runs the queries.
+This module holds the analysis, independent of the database; dgva_extraction.check_steps runs the queries.
 """
 import itertools
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Tuple
 
-from dgva_extraction.experiments import CALLING_TYPES, DESCRIPTION_PARTS, DESCRIPTION_PREFIXES, Descriptions, \
-    Experiment  # noqa: F401 (re-exported: the checks and their tests use them from here)
+from dgva_extraction.experiments import CALLING_TYPES, Descriptions  # noqa: F401 (Descriptions: re-exported)
 
-# Submitted variants counted in sprint 2 (ticket 6), to check list-studies against.
+# Submitted variants counted by the schema analysis (reference/dgva-oracle-schema.md), to check list-studies against.
 SPRINT2_SUBMITTED_VARIANTS = 44156767
 
 
@@ -110,7 +109,7 @@ def validation_summary(rows: Iterable[dict], descriptions: Descriptions, max_exa
 
 
 def samples_summary(rows: List[dict], copy_number_rows: List[dict] = ()):
-    """Ticket 17: rows of the "samples" step (check_samples_per_study.sql, plus the per-sample VCFs per analysis)."""
+    """Rows of the "samples" step (check_samples_per_study.sql, plus the per-sample VCFs per analysis)."""
     def number(row, column):
         return int(row.get(column) or 0)
 
@@ -154,7 +153,7 @@ def samples_summary(rows: List[dict], copy_number_rows: List[dict] = ()):
     ]
 
 
-# Ticket 18, step "gaps". Columns of gap_fields_per_study.tsv, and for each counted field the gap table's row count in
+# Step "gaps". Columns of gap_fields_per_study.tsv, and for each counted field the gap table's row count in
 # reference/dgva-oracle-schema.md (planning repository): whole tables, so placement fields include the remapped
 # placements, which dgva-extraction does not write.
 GAP_COLUMNS = (
@@ -180,7 +179,7 @@ GAP_TABLE_COUNTS = {
 
 
 def gaps_summary(rows: List[dict]):
-    """Ticket 18: totals per gap field, the studies that carry it, and the gap table's count for comparison."""
+    """Totals per gap field, the studies that carry it, and the gap table's count for comparison."""
     def number(row, column):
         return int(row.get(column) or 0)
 
@@ -203,7 +202,7 @@ def gaps_summary(rows: List[dict]):
     return lines
 
 
-# Ticket 20, step "annotations". Columns of annotations_per_study.tsv: the variant annotations.
+# Step "annotations". Columns of annotations_per_study.tsv: the variant annotations.
 ANNOTATION_COLUMNS = (
     'study_accession', 'calls', 'regions', 'variants_with_submitter_id', 'variants_with_description',
     'variants_with_disagreeing_descriptions', 'variants_with_submitted_length', 'variants_with_log2_ratio',
@@ -220,7 +219,7 @@ ANNOTATION_FAILING = ('variants_with_disagreeing_descriptions', 'variants_with_d
 
 
 def annotations_summary(rows: List[dict]):
-    """Ticket 20: totals per variant annotation, and the studies that carry it."""
+    """Totals per variant annotation, and the studies that carry it."""
     def number(row, column):
         return int(row.get(column) or 0)
 

@@ -1,6 +1,6 @@
 """The off-hours checks: merged experiment descriptions, calls analyses, validations, and the command (fake database)."""
 from dgva_extraction import checks, cli
-from test_cli import FakeSession
+from factories import FakeSession
 
 
 def experiment(experiment_id, study, submitter_id, experiment_type='Discovery', method='Oligo aCGH',

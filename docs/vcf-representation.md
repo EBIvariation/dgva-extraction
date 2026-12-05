@@ -575,7 +575,7 @@ day. Point 6 was checked on 2026-11-20 and decided on 2026-11-23.
    placements, or for inversions and CNVs from two single-base placements on one chromosome. The breakpoint order is
    worth writing where it exists.
 
-   **Decision (2026-11-20), implemented in `reader.plan_multi_placements()` from `sql/multi_placement_variants.sql`:**
+   **Decision (2026-11-20), implemented in `placement_plans.plan_multi_placements()` from `sql/multi_placement_variants.sql`:**
    - IDs: the `BestAvailable` placement keeps the accession (the lowest placement ID if none is best); the others get
      `<accession>_2`, `_3`... in placement ID order. DGVa accessions never contain `_`.
    - `EVENT=<accession>` on every record of the variant; no `DBVARID`. `PLACEMENT_RANK` on each of them.

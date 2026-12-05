@@ -1,4 +1,4 @@
-"""Ticket 12: the writer, from records only (no database).
+"""The writer, from records only (no database).
 
 The edge cases are the checklist of convertGVFtoVCF's tested behaviour (reuse-or-restart review, finding 8): REF lookup
 and padding at position 1 and elsewhere, IUPAC codes in the reference, CI bounds including '.', END for each symbolic
@@ -12,22 +12,15 @@ import pytest
 import yaml
 
 from conftest import CHR1, vcf_validator_errors
+from factories import call, region
 from dgva_extraction.keys import SymbolicAlleles
-from dgva_extraction.record import Breakend, BreakendSide, ConfidenceInterval, VariantRecord
+from dgva_extraction.record import Breakend, BreakendSide, ConfidenceInterval
 from dgva_extraction.vcf_writer import (OrderError, RecordError, StudyFailedError, StudyVcfWriter, VcfLineBuilder,
                                         normalise_reference)
 
 
 def base(sequence, position):
     return sequence[position - 1].upper()
-
-
-def call(accession, so_term, chromosome, start, end, **kwargs):
-    return VariantRecord(accession, 'call', so_term, chromosome, start, end, **kwargs)
-
-
-def region(accession, so_term, chromosome, start, end, **kwargs):
-    return VariantRecord(accession, 'region', so_term, chromosome, start, end, **kwargs)
 
 
 def data_lines(path):
@@ -527,7 +520,7 @@ def test_vcf_with_samples_has_no_missing_af(genome, tmp_path):
     assert 'AF' not in info_dict(data_lines(tmp_path / 'test.vcf')[0][7])
 
 
-# --- Ticket 10, point 4: breakends and variants written as several records ---
+# --- Breakends and variants written as several records ---
 
 LEFT, RIGHT = BreakendSide.LEFT, BreakendSide.RIGHT
 
@@ -605,7 +598,7 @@ def test_variants_written_as_several_records_are_valid(genome, tmp_path):
 
 
 def test_writers_sharing_a_small_handle_pool_write_the_same_files(builder, tmp_path):
-    """Ticket 17: many per-sample writers, at most 2 files open; closed parts are reopened in append mode."""
+    """Many per-sample writers, at most 2 files open; closed parts are reopened in append mode."""
     from dgva_extraction.vcf_writer import HandlePool
     pool = HandlePool(max_open=2)
     records = [call(f'essv{index}', 'copy_number_loss', chromosome, start, start + 5)
@@ -677,7 +670,7 @@ def test_confidence_intervals_have_one_pair_per_cnv_allele(builder):
     assert single['CIPOS'] == '-5,5'
 
 
-# --- Submitted sequences and repeats (ticket 18) ---
+# --- Submitted sequences and repeats ---
 
 def test_deletion_whose_sequence_is_the_reference_is_a_sequence_allele(builder):
     # CHR1 62-70 is TTGCATGCA; the base before, at 61, is the IUPAC code R, written A (normalise_reference).
@@ -758,7 +751,7 @@ def test_statistics_count_how_sequences_were_written(builder, tmp_path):
     assert ('submitted_sequence', 'submitted_sequence_info', 1) in rows
 
 
-# --- Submitted length (ticket 20) ---
+# --- Submitted length ---
 
 @pytest.mark.parametrize('so_term, length, svlen', [
     ('insertion', 350, '350'),                    # no length from the coordinates: the submitted one

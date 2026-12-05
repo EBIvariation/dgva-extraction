@@ -1,4 +1,4 @@
--- Start-up check (sprint 3, "Database safety"): every privilege the current session holds that could matter for
+-- Start-up check: every privilege the current session holds that could matter for
 -- writing to the DGVa schema. dgva_extraction.database.find_write_privileges() decides which ones are writes.
 --   SYSTEM: every system privilege of the session, direct or through a role (SESSION_PRIVS).
 --   OBJECT: privileges on objects owned by the DGVa schema, granted to the user, to PUBLIC, or to an enabled role.

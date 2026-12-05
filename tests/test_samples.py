@@ -1,9 +1,9 @@
-"""Ticket 17: which per-sample VCFs a call goes to, and its GT and CN there."""
+"""Which per-sample VCFs a call goes to, and its GT and CN there."""
 import pytest
 
 from dgva_extraction.genotype import GenotypeError, PloidyMap
-from dgva_extraction.record import VariantRecord
 from dgva_extraction.samples import SampleError, SampleRouter, StudySamples, file_name_part, unspecified_name
+from factories import call
 
 
 def link(link_type, link_id, name, calls=1, biosample=None):
@@ -30,12 +30,6 @@ class FakeGenome:
 
     def is_organelle(self, contig):
         return contig.vcf_name in self.organelles
-
-
-def call(accession='essv1', chromosome='1', samples=(), samplesets=(), zygosity=None, copy_number=None):
-    return VariantRecord(accession=accession, kind='call', so_term='copy_number_loss', chromosome=chromosome,
-                         start=100, end=200, call_samples=samples, call_samplesets=samplesets, zygosity=zygosity,
-                         copy_number=copy_number)
 
 
 def router(rows, study='estd1', taxonomy=9606, organelles=()):
@@ -68,11 +62,11 @@ def test_allele_copy_numbers_without_samples_become_cnv_alleles():
     ((), (), ['estd1_unspecified_samples']),  # neither
 ])
 def test_targets(samples, samplesets, expected):
-    assert router(ROWS).targets(call(samples=samples, samplesets=samplesets)) == expected
+    assert router(ROWS).targets(call(call_samples=samples, call_samplesets=samplesets)) == expected
 
 
 def test_per_sample_records_hold_only_their_sample():
-    records = router(ROWS).per_sample_records(call(samples=('S1', 'S2'), zygosity='Homozygous', copy_number=0))
+    records = router(ROWS).per_sample_records(call(call_samples=('S1', 'S2'), zygosity='Homozygous', copy_number=0))
     assert [(name, record.samples) for name, record in records] == [
         ('S1', {'S1': {'GT': '1/1', 'CN': 0}}), ('S2', {'S2': {'GT': '1/1', 'CN': 0}})]
     assert 'CN' not in records[0][1].info
@@ -84,7 +78,7 @@ def test_per_sample_records_hold_only_their_sample():
 ])
 def test_genotype_uses_ploidy_and_organelles(zygosity, organelle, expected):
     route = router(ROWS, organelles={'MT'} if organelle else ())
-    record = call(chromosome='MT' if organelle else '1', samples=('S1',), zygosity=zygosity)
+    record = call(chromosome='MT' if organelle else '1', call_samples=('S1',), zygosity=zygosity)
     assert route.per_sample_records(record)[0][1].samples['S1']['GT'] == expected
 
 
@@ -109,7 +103,7 @@ def test_name_clashes_fail_the_study(rows, message):
 
 def test_call_linked_to_a_sample_missing_from_the_list_fails():
     with pytest.raises(SampleError, match='linked to S9'):
-        router(ROWS).targets(call(samples=('S9',)))
+        router(ROWS).targets(call(call_samples=('S9',)))
 
 
 def test_names():
@@ -121,11 +115,11 @@ def test_names():
 def test_copy_numbers_that_are_not_one_number_are_errors(value):
     from dgva_extraction.samples import CopyNumberError
     with pytest.raises(CopyNumberError, match='is not a number'):
-        router(ROWS).per_sample_records(call(samples=('S1',), copy_number=value))
+        router(ROWS).per_sample_records(call(call_samples=('S1',), copy_number=value))
 
 
 def test_copy_number_text_that_is_a_number_is_written_as_a_number():
-    [(_, record)] = router(ROWS).per_sample_records(call(samples=('S1',), copy_number='2.5'))
+    [(_, record)] = router(ROWS).per_sample_records(call(call_samples=('S1',), copy_number='2.5'))
     assert record.samples['S1']['CN'] == 2.5
 
 
@@ -133,7 +127,7 @@ def test_copy_number_text_that_is_a_number_is_written_as_a_number():
     ('2,3', (2, 3), '1/2', 5), ('3,2', (2, 3), '1/2', 5), ('2,2', (2,), '1/1', 4), ('0,1', (0, 1), '1/2', 1),
 ])
 def test_allele_specific_copy_numbers_follow_vcf_section_5_6(text, alleles, gt, total):
-    [(_, record)] = router(ROWS).per_sample_records(call(samples=('S1',), copy_number=text))
+    [(_, record)] = router(ROWS).per_sample_records(call(call_samples=('S1',), copy_number=text))
     assert record.allele_copy_numbers == alleles
     assert record.samples == {'S1': {'GT': gt, 'CN': total}}
 
@@ -141,6 +135,6 @@ def test_allele_specific_copy_numbers_follow_vcf_section_5_6(text, alleles, gt, 
 def test_allele_copy_numbers_must_match_the_ploidy():
     from dgva_extraction.samples import CopyNumberError
     with pytest.raises(CopyNumberError, match='3 allele copy numbers'):
-        router(ROWS).per_sample_records(call(samples=('S1',), copy_number='1,2,3'))
+        router(ROWS).per_sample_records(call(call_samples=('S1',), copy_number='1,2,3'))
     with pytest.raises(CopyNumberError, match='ploidy 1'):
-        router(ROWS, organelles={'MT'}).per_sample_records(call(chromosome='MT', samples=('S1',), copy_number='1,2'))
+        router(ROWS, organelles={'MT'}).per_sample_records(call(chromosome='MT', call_samples=('S1',), copy_number='1,2'))

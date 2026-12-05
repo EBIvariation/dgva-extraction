@@ -1,4 +1,4 @@
-"""BioSample accessions for DGVa samples, from their external links (ticket 19, decided 2026-12-04).
+"""BioSample accessions for DGVa samples, from their external links.
 
 No DGVa sample has DGVA_SAMPLE.BIOSAMPLE_ACCESSION. Some link to a BioSample through SAMPLE_EXT_LINK:
 - 'BioSD' links (estd215 only) are BioSample accessions, used as they are;

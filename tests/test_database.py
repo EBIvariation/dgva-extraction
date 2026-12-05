@@ -1,4 +1,4 @@
-"""Ticket 11: the connection module, with a fake connection: streaming, bind variables, no commit, privilege check."""
+"""The connection module, with a fake connection: streaming, bind variables, no commit, privilege check."""
 import pytest
 
 from dgva_extraction.config import ConfigurationError, database_config, load_config

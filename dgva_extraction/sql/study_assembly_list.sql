@@ -1,6 +1,6 @@
--- Ticket 13.1: the study and assembly list, the list of what to convert (plan step 3.3).
+-- The study and assembly list, the list of what to convert (plan step 3.3).
 -- One row per study and assembly holding placements of that study; a study with no placement (estd235) gets one row
--- with a null assembly. Placements are classed by the ticket 2 rule (plan step 1.4):
+-- with a null assembly. Placements are classed by the rule of plan step 1.4:
 --   no_position: method 'Remap failed', 'Submitted without placement on assembly', 'Submitted on non-INSDC assembly'
 --   remapped:    method starts with 'Remapped'
 --   conflict:    method null or 'Submitted ...', with a remap score (none expected; reported, never converted)
@@ -8,7 +8,7 @@
 --   other:       any other method (none expected; reported, never converted)
 -- Withdrawn variants (any accession in VARIANT_WITHDRAWN, as the legacy exporters do) are counted apart and left out of
 -- every other count. An assembly is a submitted assembly, to convert, when submitted_placements > 0.
--- Check: the sum of submitted_variants over all rows is 44,156,767 (sprint 2, ticket 6); no variant is submitted on
+-- Check: the sum of submitted_variants over all rows is 44,156,767 (the schema analysis); no variant is submitted on
 -- two assemblies.
 -- Binds: study (a study accession, or ALL). With ALL it reads all 96.6 M placements: run outside busy hours.
 WITH placement_class AS (

@@ -1,4 +1,4 @@
-"""Experiment descriptions (ticket 10, point 5; sprint 4, ticket 16).
+"""Experiment descriptions (docs/vcf-representation.md, "File layout and evidence type").
 
 DGVa experiments are merged per study when their whole description is identical: type, method type, analysis type,
 detection method and platforms. Each merged description gets an ID (D1, D2... for discovery, V1... for validation,
@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List
 
 
-# Prefix of a merged experiment description's ID, per experiment type (ticket 10, point 5).
+# Prefix of a merged experiment description's ID, per experiment type.
 DESCRIPTION_PREFIXES = {'Discovery': 'D', 'Validation': 'V', 'Genotyping': 'G'}
 DESCRIPTION_PARTS = ('method_type', 'analysis_type', 'detection_method', 'platform_name')
 # Experiment types whose calls make calls analyses (validation experiments validate calls found by others).
@@ -33,7 +33,7 @@ class Experiment:
 
 @dataclass
 class Descriptions:
-    """Experiments merged per study when their whole description is identical (ticket 10, point 5).
+    """Experiments merged per study when their whole description is identical.
 
     Each description gets an ID per study and experiment type, in the order of the lowest submitter experiment ID it
     covers: D1, D2... for discovery, V1... for validation, G1... for genotyping.

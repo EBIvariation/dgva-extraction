@@ -1,6 +1,6 @@
 """Connection to the DGVa database.
 
-dgva-extraction runs only with a SELECT-only account (sprint 3, "Database safety"). The account is what blocks writes
+dgva-extraction runs only with a SELECT-only account. The account is what blocks writes
 and DDL; this module adds the guards that catch the wrong credentials being configured:
 
 - at start, it checks that the session holds no write privilege, and stops if it finds one;

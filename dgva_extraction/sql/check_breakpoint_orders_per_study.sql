@@ -1,4 +1,4 @@
--- dgva-extraction checks, step "annotations" (ticket 20): how many of one study's calls have a breakpoint order within a parent
+-- dgva-extraction checks, step "annotations": how many of one study's calls have a breakpoint order within a parent
 -- region (LINKED_VAR_BREAKPOINT_ORDER). The table is small (103 k rows): one join per study, 0.07 s for estd212.
 -- Binds: study (a study accession).
 SELECT

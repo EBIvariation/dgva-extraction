@@ -1,4 +1,4 @@
--- Ticket 13.3: the variants of one study that are in no VCF, for the side list (sprint 4 turns it into the DGVa JSON).
+-- The variants of one study that are in no VCF, for the side list (for the DGVa JSON).
 --   withdrawn:          the accession is in VARIANT_WITHDRAWN (with its reason and the study that withdrew it)
 --   remapped_only:      no submitted placement, only DGVa remappings (nstd35)
 --   no_position_only:   only 'Remap failed' or 'Submitted without placement ...' placements

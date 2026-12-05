@@ -1,4 +1,4 @@
--- Ticket 17: who the calls of one study belong to, which decides its per-sample VCFs (docs/vcf-representation.md,
+-- Who the calls of one study belong to, which decides its per-sample VCFs (docs/vcf-representation.md,
 -- "File layout"). One row per sample linked to a call; one per sampleset linked to a call that has no sample (its
 -- pseudo-sample); and one 'unspecified' row counting the calls with neither. Withdrawn variants left out. Counts are
 -- over every assembly of the study, so the list, and the names, are the same for each assembly.

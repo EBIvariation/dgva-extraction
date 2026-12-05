@@ -1,4 +1,4 @@
--- Ticket 16: the experiments of one study with what describes them (type, method type, analysis type, detection
+-- The experiments of one study with what describes them (type, method type, analysis type, detection
 -- method, platform), one row per combination, and whether each has calls. The reader merges the identical ones into
 -- descriptions (dgva_extraction.experiments), as the off-hours check does over the whole database
 -- (check_experiment_descriptions.sql), so the description IDs are the same. Small tables. Fast.

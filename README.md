@@ -100,6 +100,22 @@ caffeinate -i dgva-extraction --config ~/dgva/config.yaml checks --output-dir ch
 dgva-extraction --config ~/dgva/config.yaml duplicate-placements --study nstd133 --output nstd133.duplicates.tsv
 ```
 
+## Code layout
+
+An extraction goes database rows → `VariantRecord`s → VCF lines:
+
+- `reader.py`: streams one study's records on one assembly (its main path: check, coordinates, INFO, record);
+  - `lookups.py`: what is read once per study (experiments, samples, links, frequencies…);
+  - `fields.py`: the table of single-valued INFO fields (column → key and parser);
+  - `placement_plans.py`: variants with several placements (breakend pairs, spans, linked records);
+  - `edge_cases.py`: the ways particular studies store their data, one function each, citing `docs/edge-cases.md`;
+- `vcf_writer.py`: builds each line (breakend, deleted sequence, sequence or symbolic allele) and writes sorted VCFs;
+- `extraction.py`: routes records to their VCFs (regions, calls per description, per sample) and writes the
+  statistics and side list; `samples.py` and `genotype.py` decide the per-sample VCFs and genotypes;
+- `metadata.py` and `biosamples.py`: the eva-sub-cli metadata JSON;
+- `check_steps.py` (queries) and `checks.py` (summaries): the off-hours checks;
+- `cli.py`: the commands; the SQL is in `sql/`, the key and allele tables in `etc/`.
+
 ## Licence
 
 Apache 2.0. See [LICENSE](LICENSE).

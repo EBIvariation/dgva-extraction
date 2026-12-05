@@ -1,11 +1,11 @@
-"""VCF writer: turns variant records into a valid, deterministic VCF (sprint 3, ticket 12).
+"""VCF writer: turns variant records into a valid, deterministic VCF.
 
-Rules (proposed in ticket 10, see docs/vcf-representation.md):
+Rules (docs/vcf-representation.md):
 
 - one VCF record per DGVa accession and placement, with the accession in the ID column; records at the same position
   are never merged;
 - a record with no sequence is written with its type's symbolic allele: a VCF 4.4 one where it fits, otherwise one
-  that the file defines in its header (ticket 10, decided 2026-11-20);
+  that the file defines in its header;
 - a record whose type has no allele, or that carries a value with no key in the key table, is refused, and a study
   with a refused record fails: no VCF is produced, and the statistics list every refusal with its reason;
 - lines are sorted by contig in assembly-report order, then by position and accession; header lines and INFO keys
@@ -30,8 +30,8 @@ from dgva_extraction.reference import Contig, Genome, ReferenceLookupError
 
 VCF_VERSION = 'VCFv4.4'
 # VCF 4.4 requires SVCLAIM on <DEL> and <DUP>. DGVa doesn't record it, and the technologies behind most of its calls
-# (arrays, read depth) measure abundance rather than resolve adjacencies, so abundance (D) is the default (ticket 10,
-# decided 2026-11-20). Deriving it from the study metadata (detection method) is a separate, later ticket.
+# (arrays, read depth) measure abundance rather than resolve adjacencies, so abundance (D) is the default.
+# Deriving it from the study metadata (detection method) is left for later.
 DEFAULT_SVCLAIM = 'D'
 DEFAULT_PLACEMENT_METHOD = 'Submitted genomic'
 VALID_BASES = set('ACGTN')
@@ -46,7 +46,7 @@ HEADER_COLUMNS = ['#CHROM', 'POS', 'ID', 'REF', 'ALT', 'QUAL', 'FILTER', 'INFO']
 TANDEM_REPEAT_ALLELE = 'CNV:TR'
 TANDEM_REPEAT_KEYS = {'RUC', 'RUS', 'RUL', 'RUB', 'RB', 'CIRUC', 'CIRB', 'RUEFF'}
 # EVENTTYPE values (VCF 4.4, section 5.6): the reserved ones, and the ones dgva-extraction defines, which each VCF
-# that uses them declares in a ##EVENTTYPE header line (ticket 10, point 4; as DRAGEN declares its own).
+# that uses them declares in a ##EVENTTYPE header line (as DRAGEN declares its own).
 RESERVED_EVENT_TYPES = frozenset({'DEL', 'DEL:ME', 'INS', 'INS:ME', 'DUP', 'DUP:TANDEM', 'DUP:DISPERSED', 'INV', 'TRA',
                                   'TRA:BALANCED', 'TRA:UNBALANCED', 'CHROMOTHRIPSIS', 'CHROMOPLEXY', 'BFB',
                                   'DOUBLEMINUTE'})
@@ -99,7 +99,7 @@ class VcfLine:
     format_keys: List[str] = field(default_factory=list)
     sample_values: List[List[str]] = field(default_factory=list)
     symbolic_allele: Optional[str] = None
-    # How a submitted sequence was written (ticket 18): 'deleted_sequence_allele' or 'submitted_sequence_info'.
+    # How a submitted sequence was written: 'deleted_sequence_allele' or 'submitted_sequence_info'.
     submitted_sequence_written_as: Optional[str] = None
 
     def text(self):
@@ -112,6 +112,16 @@ class VcfLine:
 
     def sort_key(self):
         return self.pos, self.id, self.text()
+
+
+@dataclass
+class Alleles:
+    """POS, REF and ALT of a line, its symbolic allele if any, and the INFO values that go with the representation."""
+    pos: int
+    ref: str
+    alt: str
+    symbolic: Optional[str] = None
+    info: Dict[str, object] = field(default_factory=dict)
 
 
 # VCF 4.4 section 5.6: alleles that carry a copy number, and the type whose allele, <CNV>, holds allele-specific ones.
@@ -132,125 +142,24 @@ class VcfLineBuilder:
             raise ValueError('Sample names must be unique')
 
     def build(self, record: VariantRecord) -> VcfLine:
-        try:
-            contig = self.genome.contig(record.chromosome)
-        except ReferenceLookupError as error:
-            raise RecordError('unknown_chromosome', str(error)) from error
-        allele_entry = self.alleles.for_term(record.so_term)
-        if allele_entry is None:
-            raise RecordError('unknown_type', f'{record.accession}: type {record.so_term!r} is not in the allele table')
-        alt_count = 1
-        if record.allele_copy_numbers:
-            # VCF 4.4 section 5.6: allele-specific copy numbers are <CNV> alleles, one per distinct copy number, with
-            # INFO CN. Only for copy-number types, never mixed with other alleles.
-            if allele_entry.allele not in COPY_NUMBER_ALLELES or record.breakend is not None or record.sequence:
-                raise RecordError('allele_copy_numbers_on_other_type',
-                                  f'{record.accession}: allele-specific copy numbers on a {record.so_term} record')
-            allele_entry = self.alleles.for_term(COPY_NUMBER_TERM)
-            alt_count = len(record.allele_copy_numbers)
-        if record.allele_repeat_counts:
-            # VCF 4.4: RUC has one value per ALT allele, so each repeat count is its own <CNV:TR> allele.
-            if allele_entry.allele != TANDEM_REPEAT_ALLELE or record.breakend is not None or record.sequence:
-                raise RecordError('repeat_key_without_tandem_repeat',
-                                  f'{record.accession}: repeat counts on a {record.so_term} record, which is not '
-                                  f'<{TANDEM_REPEAT_ALLELE}>')
-            if record.allele_copy_numbers:
-                raise RecordError('allele_copy_numbers_on_other_type',
-                                  f'{record.accession}: allele-specific copy numbers on a tandem repeat')
-            alt_count = len(record.allele_repeat_counts)
+        """The VCF line of one record: contig and allele type, coordinates, one of four representations (breakend,
+        deleted sequence, sequence, symbolic allele), then the INFO values every line has and the record's own."""
+        contig = self._contig(record)
+        allele_entry, alt_count = self._allele_entry(record)
         self._check_coordinates(record, contig, allele_entry.end_is_pos)
-
-        info: Dict[str, object] = {}
-        ci_pos, ci_end = record.confidence_intervals()
-        for name, interval in (('CIPOS', ci_pos), ('CIEND', ci_end)):
-            if interval is not None and ((interval.lower is not None and interval.lower > 0)
-                                         or (interval.upper is not None and interval.upper < 0)):
-                raise RecordError('invalid_confidence_interval',
-                                  f'{record.accession}: {name} {interval.vcf_values()} does not contain 0')
+        ci_pos, ci_end = self._confidence_intervals(record)
         deleted_sequence = self._verified_deleted_sequence(record, contig, allele_entry, alt_count, ci_pos, ci_end)
+        info: Dict[str, object] = {}
         sequence_written_as = None
         if record.submitted_sequence:
             sequence_written_as = 'deleted_sequence_allele' if deleted_sequence else 'submitted_sequence_info'
             if not deleted_sequence:
                 info['SUBMITTED_SEQUENCE'] = record.submitted_sequence
-        if record.breakend is not None:
-            pos, ref, alt = self._breakend_alleles(record, contig)
-            symbolic = None
-            is_tandem_repeat = False
-        elif deleted_sequence:
-            pos, ref, alt = self._deleted_sequence_alleles(record, contig)
-            symbolic = None
-            is_tandem_repeat = False
-        elif record.sequence:
-            if (ci_pos and not ci_pos.is_zero()) or (ci_end and not ci_end.is_zero()):
-                raise RecordError('imprecise_with_sequence',
-                                  f'{record.accession}: a sequence-resolved allele cannot be imprecise')
-            pos, ref, alt = self._sequence_alleles(record, contig, allele_entry.end_is_pos)
-            symbolic = None
-            is_tandem_repeat = False
-        else:
-            if allele_entry.allele is None:
-                raise RecordError('no_symbolic_allele',
-                                  f'{record.accession}: type {record.so_term!r} has no symbolic allele')
-            symbolic = allele_entry.allele
-            pos = max(record.start - 1, 1)
-            ref = normalise_reference(self.genome.fetch(contig, pos, pos))
-            alt = ','.join([f'<{symbolic}>'] * alt_count)
-            if allele_entry.end_is_pos:
-                info['END'] = pos
-            else:
-                info['END'] = record.end
-            submitted_length = record.info.get('SUBMITTED_VARIANT_LENGTH')
-            if allele_entry.is_reserved and not allele_entry.end_is_pos:
-                info['SVLEN'] = [record.end - record.start + 1] * alt_count
-            elif allele_entry.is_reserved and submitted_length:
-                # An insertion's length can't come from its coordinates: the submitted length gives it (ticket 20,
-                # decided 2026-12-04), as dbVar does (VARIANT_ATTRIBUTE insertion_length).
-                info['SVLEN'] = [abs(submitted_length)] * alt_count
-            else:
-                # VCF 4.4 requires SVLEN on symbolic alleles. It is missing for an insertion, whose length is unknown
-                # without its sequence, and for an allele the file defines, which has no length in VCF terms.
-                info['SVLEN'] = [None]
-            imprecise = False
-            # VCF 4.4: CIPOS and CIEND hold one pair per ALT allele (Number=.).
-            if ci_pos is not None:
-                info['CIPOS'] = ci_pos.vcf_values() * alt_count
-                imprecise |= not ci_pos.is_zero()
-            if ci_end is not None:
-                info['CIEND'] = ci_end.vcf_values() * alt_count
-                imprecise |= not ci_end.is_zero()
-            if imprecise:
-                info['IMPRECISE'] = True
-            if allele_entry.needs_svclaim and 'SVCLAIM' not in record.info:
-                info['SVCLAIM'] = [allele_entry.svclaim or DEFAULT_SVCLAIM]
-            if record.allele_copy_numbers:
-                info['CN'] = list(record.allele_copy_numbers)
-            if record.allele_repeat_counts:
-                info['RUC'] = list(record.allele_repeat_counts)
-                if record.repeat_unit:
-                    # One repeat sequence per allele (no RN), so one unit per allele.
-                    info['RUS'] = [record.repeat_unit] * alt_count
-            is_tandem_repeat = symbolic == TANDEM_REPEAT_ALLELE
-            if is_tandem_repeat and not any(key in record.info or key in info for key in ('RUS', 'RUL')):
-                raise RecordError('missing_repeat_unit',
-                                  f'{record.accession}: <{symbolic}> needs RUS or RUL (VCF 4.4)')
-        repeat_keys = sorted(set(record.info) & TANDEM_REPEAT_KEYS)
-        if repeat_keys and not is_tandem_repeat:
-            raise RecordError('repeat_key_without_tandem_repeat',
-                              f'{record.accession}: {", ".join(repeat_keys)} can only be written on '
-                              f'<{TANDEM_REPEAT_ALLELE}> records (VCF 4.4), not on {alt}')
-
-        if record.so_id:
-            info['VC'] = record.so_id
-        if record.parents:
-            info['PARENT_REGION_ACCESSION'] = sorted(set(record.parents))
-        if record.placement_method and record.placement_method != DEFAULT_PLACEMENT_METHOD:
-            info['PLACEMENT_METHOD'] = record.placement_method
-        event_types = record.info.get('EVENTTYPE') or []
-        unknown_event_types = sorted(set(event_types) - RESERVED_EVENT_TYPES - set(DECLARED_EVENT_TYPES))
-        if unknown_event_types:
-            raise RecordError('unknown_event_type', f'{record.accession}: EVENTTYPE {unknown_event_types} is neither '
-                                                    f'reserved by VCF 4.4 nor declared by dgva-extraction')
+        representation = next(build for applies, build in REPRESENTATIONS if applies(record, deleted_sequence))
+        alleles = representation(self, record, contig, allele_entry, alt_count, ci_pos, ci_end)
+        info.update(alleles.info)
+        self._check_repeat_keys(record, alleles)
+        info.update(self._common_info(record))
         for key, value in record.info.items():
             if key in info:
                 raise RecordError('duplicate_key', f'{record.accession}: INFO {key} is set by the writer itself')
@@ -259,17 +168,142 @@ class VcfLineBuilder:
             # A VCF with no sample columns needs AF on every line for eva-sub-cli ('allele_frequency' evidence).
             # DGVa has no frequency for most variants: the value is written as missing ('.'), never invented.
             info['AF'] = [None] * alt_count
-
         try:
             info_fields = self._format_info(info, alt_count)
             format_keys, sample_values = self._format_samples(record)
         except UnmappedValueError as error:
             raise RecordError('unmapped_value', f'{record.accession}: {error}') from error
-        return VcfLine(contig, pos, record.id, ref, alt, info_fields, format_keys, sample_values, symbolic,
-                       sequence_written_as)
+        return VcfLine(contig, alleles.pos, record.id, alleles.ref, alleles.alt, info_fields, format_keys,
+                       sample_values, alleles.symbolic, sequence_written_as)
+
+    def _contig(self, record):
+        try:
+            return self.genome.contig(record.chromosome)
+        except ReferenceLookupError as error:
+            raise RecordError('unknown_chromosome', str(error)) from error
+
+    def _allele_entry(self, record):
+        """The record's allele table entry and its number of ALT alleles. Allele-specific copy numbers are <CNV>
+        alleles, one per distinct copy number (VCF 4.4 section 5.6), only on copy-number types; repeat counts are one
+        <CNV:TR> allele each, because RUC has one value per ALT allele. Neither mixes with other alleles."""
+        allele_entry = self.alleles.for_term(record.so_term)
+        if allele_entry is None:
+            raise RecordError('unknown_type', f'{record.accession}: type {record.so_term!r} is not in the allele table')
+        alt_count = 1
+        if record.allele_copy_numbers:
+            if allele_entry.allele not in COPY_NUMBER_ALLELES or record.breakend is not None or record.sequence:
+                raise RecordError('allele_copy_numbers_on_other_type',
+                                  f'{record.accession}: allele-specific copy numbers on a {record.so_term} record')
+            allele_entry = self.alleles.for_term(COPY_NUMBER_TERM)
+            alt_count = len(record.allele_copy_numbers)
+        if record.allele_repeat_counts:
+            if allele_entry.allele != TANDEM_REPEAT_ALLELE or record.breakend is not None or record.sequence:
+                raise RecordError('repeat_key_without_tandem_repeat',
+                                  f'{record.accession}: repeat counts on a {record.so_term} record, which is not '
+                                  f'<{TANDEM_REPEAT_ALLELE}>')
+            if record.allele_copy_numbers:
+                raise RecordError('allele_copy_numbers_on_other_type',
+                                  f'{record.accession}: allele-specific copy numbers on a tandem repeat')
+            alt_count = len(record.allele_repeat_counts)
+        return allele_entry, alt_count
+
+    @staticmethod
+    def _confidence_intervals(record):
+        ci_pos, ci_end = record.confidence_intervals()
+        for name, interval in (('CIPOS', ci_pos), ('CIEND', ci_end)):
+            if interval is not None and ((interval.lower is not None and interval.lower > 0)
+                                         or (interval.upper is not None and interval.upper < 0)):
+                raise RecordError('invalid_confidence_interval',
+                                  f'{record.accession}: {name} {interval.vcf_values()} does not contain 0')
+        return ci_pos, ci_end
+
+    # --- The four representations; each returns Alleles ---
+
+    def _breakend_representation(self, record, contig, allele_entry, alt_count, ci_pos, ci_end):
+        return Alleles(*self._breakend_alleles(record, contig))
+
+    def _deleted_sequence_representation(self, record, contig, allele_entry, alt_count, ci_pos, ci_end):
+        return Alleles(*self._deleted_sequence_alleles(record, contig))
+
+    def _sequence_representation(self, record, contig, allele_entry, alt_count, ci_pos, ci_end):
+        if (ci_pos and not ci_pos.is_zero()) or (ci_end and not ci_end.is_zero()):
+            raise RecordError('imprecise_with_sequence',
+                              f'{record.accession}: a sequence-resolved allele cannot be imprecise')
+        return Alleles(*self._sequence_alleles(record, contig, allele_entry.end_is_pos))
+
+    def _symbolic_representation(self, record, contig, allele_entry, alt_count, ci_pos, ci_end):
+        """The type's symbolic allele, at the base before the start, with END, SVLEN and the keys that go with it."""
+        if allele_entry.allele is None:
+            raise RecordError('no_symbolic_allele', f'{record.accession}: type {record.so_term!r} has no symbolic allele')
+        symbolic = allele_entry.allele
+        pos = max(record.start - 1, 1)
+        ref = normalise_reference(self.genome.fetch(contig, pos, pos))
+        info = {'END': pos if allele_entry.end_is_pos else record.end,
+                'SVLEN': self._svlen(record, allele_entry, alt_count)}
+        imprecise = False
+        # VCF 4.4: CIPOS and CIEND hold one pair per ALT allele (Number=.).
+        for key, interval in (('CIPOS', ci_pos), ('CIEND', ci_end)):
+            if interval is not None:
+                info[key] = interval.vcf_values() * alt_count
+                imprecise |= not interval.is_zero()
+        if imprecise:
+            info['IMPRECISE'] = True
+        if allele_entry.needs_svclaim and 'SVCLAIM' not in record.info:
+            info['SVCLAIM'] = [allele_entry.svclaim or DEFAULT_SVCLAIM]
+        if record.allele_copy_numbers:
+            info['CN'] = list(record.allele_copy_numbers)
+        if record.allele_repeat_counts:
+            info['RUC'] = list(record.allele_repeat_counts)
+            if record.repeat_unit:
+                # One repeat sequence per allele (no RN), so one unit per allele.
+                info['RUS'] = [record.repeat_unit] * alt_count
+        if symbolic == TANDEM_REPEAT_ALLELE and not any(key in record.info or key in info for key in ('RUS', 'RUL')):
+            raise RecordError('missing_repeat_unit', f'{record.accession}: <{symbolic}> needs RUS or RUL (VCF 4.4)')
+        return Alleles(pos, ref, ','.join([f'<{symbolic}>'] * alt_count), symbolic, info)
+
+    @staticmethod
+    def _svlen(record, allele_entry, alt_count):
+        """VCF 4.4 requires SVLEN on symbolic alleles. A VCF 4.4 allele whose END isn't POS takes it from the
+        coordinates; an insertion's length can't come from its coordinates, so the submitted length gives it (as dbVar
+        does, from VARIANT_ATTRIBUTE insertion_length); otherwise it is missing, as for an allele the file defines,
+        which has no length in VCF terms."""
+        submitted_length = record.info.get('SUBMITTED_VARIANT_LENGTH')
+        if allele_entry.is_reserved and not allele_entry.end_is_pos:
+            return [record.end - record.start + 1] * alt_count
+        if allele_entry.is_reserved and submitted_length:
+            return [abs(submitted_length)] * alt_count
+        return [None]
+
+    # --- INFO values ---
+
+    @staticmethod
+    def _check_repeat_keys(record, alleles):
+        repeat_keys = sorted(set(record.info) & TANDEM_REPEAT_KEYS)
+        if repeat_keys and alleles.symbolic != TANDEM_REPEAT_ALLELE:
+            raise RecordError('repeat_key_without_tandem_repeat',
+                              f'{record.accession}: {", ".join(repeat_keys)} can only be written on '
+                              f'<{TANDEM_REPEAT_ALLELE}> records (VCF 4.4), not on {alleles.alt}')
+
+    @staticmethod
+    def _common_info(record):
+        """VC, PARENT_REGION_ACCESSION and PLACEMENT_METHOD; an EVENTTYPE that is neither reserved nor declared is
+        refused."""
+        info = {}
+        if record.so_id:
+            info['VC'] = record.so_id
+        if record.parents:
+            info['PARENT_REGION_ACCESSION'] = sorted(set(record.parents))
+        if record.placement_method and record.placement_method != DEFAULT_PLACEMENT_METHOD:
+            info['PLACEMENT_METHOD'] = record.placement_method
+        unknown_event_types = sorted(set(record.info.get('EVENTTYPE') or []) - RESERVED_EVENT_TYPES
+                                     - set(DECLARED_EVENT_TYPES))
+        if unknown_event_types:
+            raise RecordError('unknown_event_type', f'{record.accession}: EVENTTYPE {unknown_event_types} is neither '
+                                                    f'reserved by VCF 4.4 nor declared by dgva-extraction')
+        return info
 
     def _verified_deleted_sequence(self, record, contig, allele_entry, alt_count, ci_pos, ci_end):
-        """True when the submitted sequence is the deleted bases, checked against the reference (decided 2026-12-04):
+        """True when the submitted sequence is the deleted bases, checked against the reference:
         a deletion type (<DEL> and its subtypes), one ALT allele, a precise placement, and a sequence of A, C, G, T, N
         equal to the reference from start to end. Every other submitted sequence goes to INFO SUBMITTED_SEQUENCE."""
         sequence = record.submitted_sequence
@@ -376,6 +410,15 @@ class VcfLineBuilder:
         return [vcf_key.key for vcf_key in format_keys], sample_values
 
 
+# The representation of a record, the first that applies: (applies(record, deleted_sequence), method).
+REPRESENTATIONS = (
+    (lambda record, deleted_sequence: record.breakend is not None, VcfLineBuilder._breakend_representation),
+    (lambda record, deleted_sequence: deleted_sequence, VcfLineBuilder._deleted_sequence_representation),
+    (lambda record, deleted_sequence: bool(record.sequence), VcfLineBuilder._sequence_representation),
+    (lambda record, deleted_sequence: True, VcfLineBuilder._symbolic_representation),
+)
+
+
 @dataclass
 class Statistics:
     written_by_kind: Counter = field(default_factory=Counter)
@@ -411,20 +454,24 @@ class Statistics:
             rows.extend((category, value, count) for value, count in sorted(counter.items()))
         return rows
 
+    def report_rows(self):
+        """The rows of the statistics report: (category, value, count), then ('refused_example', reason, message)."""
+        yield from self.rows()
+        for reason in sorted(self.refused_examples):
+            for example in self.refused_examples[reason]:
+                yield 'refused_example', reason, example
+
     def write_tsv(self, path):
         with open(path, 'w') as handle:
             handle.write('category\tvalue\tcount\n')
-            for category, value, count in self.rows():
-                handle.write(f'{category}\t{value}\t{count}\n')
-            for reason in sorted(self.refused_examples):
-                for example in self.refused_examples[reason]:
-                    handle.write(f'refused_example\t{reason}\t{example}\n')
+            for row in self.report_rows():
+                handle.write('\t'.join(str(value) for value in row) + '\n')
 
 
 class HandlePool:
     """Open append handles shared by many writers, at most max_open at once (least recently used closed first).
 
-    A study with thousands of per-sample VCFs (ticket 17) has one writer per file, each writing a temporary part per
+    A study with thousands of per-sample VCFs has one writer per file, each writing a temporary part per
     contig; the pool keeps the number of open files under the system's limit. A closed part is reopened in append
     mode when its writer needs it again.
     """

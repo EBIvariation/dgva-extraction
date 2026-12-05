@@ -1,18 +1,18 @@
-"""eva-sub-cli metadata JSON for one study (sprint 4, ticket 19; plan step 4.1).
+"""eva-sub-cli metadata JSON for one study.
 
 Built from the files `extract` wrote for the study (its VCFs and their ##DGVa_* header lines, `<study>.samples.tsv`)
-and from the DGVa database, a few queries per table (sql/metadata_*.sql). The rules, agreed on 2026-12-04, are in
+and from the DGVa database, a few queries per table (sql/metadata_*.sql). The rules are in
 docs/vcf-representation.md ("Metadata JSON"):
 
 - project: a new EVA project per study; an existing BioProject is a peer project;
 - submitterDetails: the study's DGVa contacts, submitter first, kept as they are (missing values left empty);
-- analyses: per submitted assembly, one regions analysis and one calls analysis per calling experiment description
-  (ticket 16);
+- analyses: per submitted assembly, one regions analysis and one calls analysis per calling experiment
+  description;
 - samples: every VCF sample; a BioSample accession where a link gives one (dgva_extraction.biosamples), otherwise a
   bioSampleObject; pseudo-samples say they are not individuals. Every sample is also listed in the regions analyses,
   which need one (eva-sub-cli doesn't compare the sample names of an allele_frequency analysis).
 
-What eva-sub-cli can't hold is listed in `<study>.metadata_losses.tsv`, for the DGVa JSON (ticket 21).
+What eva-sub-cli can't hold is listed in `<study>.metadata_losses.tsv`, for the DGVa JSON.
 """
 import csv
 import json
@@ -24,7 +24,7 @@ from typing import Dict, Iterable, List, Optional, Set
 
 from dgva_extraction.biosamples import BioSampleLookup
 from dgva_extraction.experiments import CALLING_TYPES, Descriptions, description_sort_key
-from dgva_extraction.samples import SAMPLE, SAMPLESET, UNSPECIFIED, unspecified_name
+from dgva_extraction.samples import SAMPLE, SAMPLESET, unspecified_name
 
 SCHEMA_URL = 'https://raw.githubusercontent.com/EBIvariation/eva-sub-cli/refs/tags/v0.7.1/eva_sub_cli/etc/eva_schema.json'
 # eva-sub-cli compares the text with whitespace collapsed and case ignored (semantic_metadata.DATA_ACCESS_STATEMENT).
@@ -37,7 +37,7 @@ NOT_PROVIDED = 'not provided'
 PROJECT_ACCESSION = re.compile(r'^PRJ(E|D|N)[A-Z][0-9]+$')
 EMAIL = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 # eva-sub-cli's schema requires an address in 'email' (format "email"): a contact with none, or with one that isn't an
-# address, gets this placeholder (decided 2026-12-04).
+# address, gets this placeholder.
 PLACEHOLDER_EMAIL = 'noreply@example.com'
 TITLE_LENGTH = (20, 250)
 DESCRIPTION_LENGTH = (20, 4000)
@@ -209,7 +209,7 @@ class StudyMetadataRows:
 
 @dataclass
 class Loss:
-    """Something DGVa has that the eva-sub-cli metadata can't hold, or holds in a lossy way (input for ticket 21)."""
+    """Something DGVa has that the eva-sub-cli metadata can't hold, or holds in a lossy way (input for the DGVa JSON)."""
     section: str
     item: str
     detail: str
@@ -344,7 +344,7 @@ class MetadataBuilder:
         bioproject = (study.get('bioproject_accession') or '').strip()
         if bioproject:
             if PROJECT_ACCESSION.match(bioproject):
-                # A new EVA project; the existing BioProject is a peer (decided 2026-12-04).
+                # A new EVA project; the existing BioProject is a peer.
                 project['peerProjects'] = [bioproject]
             else:
                 self.lose('project', 'BIOPROJECT_ACCESSION', f'{bioproject!r} is not a project accession')
@@ -359,7 +359,7 @@ class MetadataBuilder:
 
     def project_taxonomy(self):
         """One STUDY_ORGANISM: it. Otherwise the taxonomy of the study's assemblies if they share one; otherwise the
-        one with the most VCF files (decided 2026-12-04)."""
+        one with the most VCF files."""
         organisms = [row['taxonomy_id'] for row in self.rows.organisms]
         if len(organisms) == 1:
             return int(organisms[0])
@@ -394,42 +394,8 @@ class MetadataBuilder:
     def analysis(self, alias, vcfs: List[VcfFile]):
         first = vcfs[0]
         assembly = self.assemblies[first.assembly]
-        on = f'{assembly.name} ({assembly.accession})'
-        if first.records == 'regions':
-            title = f'{self.display_name}: variant regions on {assembly.name}'
-            description = (f'Variant regions of DGVa study {self.study} ({self.display_name}) on {on}, migrated '
-                           f'from DGVa. Regions group the calls of the study, or were submitted as such.')
-            experiment, platforms, software, links = CURATION, [], [], []
-            self.lose('analysis', alias, 'regions analysis: experimentType Curation (regions aggregate the study\'s '
-                                         'calls; their experiments are in the calls analyses)')
-        else:
-            experiments = [item for item in self.rows.descriptions.experiments.values()
-                           if self.rows.descriptions.description_of[item.experiment_id] == first.description
-                           and item.experiment_type in CALLING_TYPES]
-            if not experiments:
-                raise MetadataError(f'{self.study}: description {first.description} has no calling experiment')
-            parts = defaultdict(set)
-            for item in experiments:
-                for part, values in item.parts.items():
-                    parts[part] |= values
-            experiment, exact = experiment_type(parts['method_type'], parts['analysis_type'])
-            if not exact:
-                self.lose('analysis', alias, f'experimentType {experiment} for method '
-                                             f'{", ".join(sorted(parts["method_type"]))} and analysis '
-                                             f'{", ".join(sorted(parts["analysis_type"]))}')
-            platforms = sorted(value for value in parts['platform_name'] if value.lower() not in PLACEHOLDERS)
-            software = sorted(parts['detection_method'])
-            submitter_ids = ', '.join(str(item.submitter_id) for item in sorted(experiments,
-                                                                                key=lambda e: e.submitter_id))
-            details = '; '.join(f'{label} {", ".join(sorted(parts[part]))}'
-                                for label, part in (('method', 'method_type'), ('analysis', 'analysis_type'),
-                                                    ('detection', 'detection_method'), ('platform', 'platform_name'))
-                                if parts[part])
-            title = f'{self.display_name}: {first.description} calls on {assembly.name}'
-            description = (f'Variant calls of DGVa study {self.study} ({self.display_name}) on {on}, migrated from '
-                           f'DGVa. {experiments[0].experiment_type} experiment description {first.description} '
-                           f'(submitter experiment IDs {submitter_ids}): {details}.')
-            links = self.experiment_links({item.experiment_id for item in experiments})
+        describe = self._regions_analysis if first.records == 'regions' else self._calls_analysis
+        title, description, experiment, platforms, software, links = describe(alias, first, assembly)
         evidence = 'genotype' if any(vcf.columns for vcf in vcfs) else 'allele_frequency'
         analysis = {
             'analysisTitle': title,
@@ -441,13 +407,52 @@ class MetadataBuilder:
             'referenceFasta': self.reference_fasta[first.assembly],
             'assemblyReport': os.path.basename(assembly.report_path),
         }
-        if platforms:
-            analysis['platform'] = ', '.join(platforms)
-        if software:
-            analysis['software'] = software
-        if links:
-            analysis['links'] = links
+        for key, value in (('platform', ', '.join(platforms)), ('software', software), ('links', links)):
+            if value:
+                analysis[key] = value
         return analysis
+
+    def _regions_analysis(self, alias, first, assembly):
+        """(title, description, experiment type, platforms, software, links) of a regions analysis."""
+        on = f'{assembly.name} ({assembly.accession})'
+        title = f'{self.display_name}: variant regions on {assembly.name}'
+        description = (f'Variant regions of DGVa study {self.study} ({self.display_name}) on {on}, migrated '
+                       f'from DGVa. Regions group the calls of the study, or were submitted as such.')
+        self.lose('analysis', alias, 'regions analysis: experimentType Curation (regions aggregate the study\'s '
+                                     'calls; their experiments are in the calls analyses)')
+        return title, description, CURATION, [], [], []
+
+    def _calls_analysis(self, alias, first, assembly):
+        """(title, description, experiment type, platforms, software, links) of a calls analysis: its experiments'
+        merged description."""
+        on = f'{assembly.name} ({assembly.accession})'
+        experiments = [item for item in self.rows.descriptions.experiments.values()
+                       if self.rows.descriptions.description_of[item.experiment_id] == first.description
+                       and item.experiment_type in CALLING_TYPES]
+        if not experiments:
+            raise MetadataError(f'{self.study}: description {first.description} has no calling experiment')
+        parts = defaultdict(set)
+        for item in experiments:
+            for part, values in item.parts.items():
+                parts[part] |= values
+        experiment, exact = experiment_type(parts['method_type'], parts['analysis_type'])
+        if not exact:
+            self.lose('analysis', alias, f'experimentType {experiment} for method '
+                                         f'{", ".join(sorted(parts["method_type"]))} and analysis '
+                                         f'{", ".join(sorted(parts["analysis_type"]))}')
+        platforms = sorted(value for value in parts['platform_name'] if value.lower() not in PLACEHOLDERS)
+        software = sorted(parts['detection_method'])
+        submitter_ids = ', '.join(str(item.submitter_id) for item in sorted(experiments, key=lambda e: e.submitter_id))
+        details = '; '.join(f'{label} {", ".join(sorted(parts[part]))}'
+                            for label, part in (('method', 'method_type'), ('analysis', 'analysis_type'),
+                                                ('detection', 'detection_method'), ('platform', 'platform_name'))
+                            if parts[part])
+        title = f'{self.display_name}: {first.description} calls on {assembly.name}'
+        description = (f'Variant calls of DGVa study {self.study} ({self.display_name}) on {on}, migrated from '
+                       f'DGVa. {experiments[0].experiment_type} experiment description {first.description} '
+                       f'(submitter experiment IDs {submitter_ids}): {details}.')
+        return title, description, experiment, platforms, software, self.experiment_links(
+            {item.experiment_id for item in experiments})
 
     def experiment_links(self, experiment_ids):
         links = []
@@ -465,7 +470,6 @@ class MetadataBuilder:
     # Samples
 
     def samples(self, analyses) -> List[dict]:
-        regions = [alias for alias, (analysis, vcfs) in analyses.items() if vcfs[0].records == 'regions']
         aliases_of = defaultdict(set)
         type_of = {}
         for alias, (analysis, vcfs) in analyses.items():
@@ -487,14 +491,13 @@ class MetadataBuilder:
             aliases = sorted(aliases_of[name] | set(without_columns), key=list(analyses).index)
             link = self.sample_links.get(name, {})
             link_id = int(link['link_id']) if link.get('link_id') else None
-            sample_type = type_of[name]
-            if sample_type == SAMPLE:
-                entries.append(self.real_sample(name, aliases, samples_by_id.get(link_id), links_by_id[link_id]))
-            elif sample_type == SAMPLESET:
-                entries.append(self.pseudo_sample(name, aliases, self.sampleset_characteristics(
-                    name, samplesets_by_id.get(link_id))))
-            else:
-                entries.append(self.pseudo_sample(name, aliases, self.unspecified_characteristics()))
+            entry_for = {
+                SAMPLE: lambda: self.real_sample(name, aliases, samples_by_id.get(link_id), links_by_id[link_id]),
+                SAMPLESET: lambda: self.pseudo_sample(name, aliases, self.sampleset_characteristics(
+                    name, samplesets_by_id.get(link_id))),
+            }
+            entries.append(entry_for.get(type_of[name], lambda: self.pseudo_sample(
+                name, aliases, self.unspecified_characteristics()))())
         if not entries:
             name = unspecified_name(self.study)
             entries.append({'analysisAlias': list(analyses),
@@ -599,7 +602,7 @@ class MetadataBuilder:
     @staticmethod
     def biosample_object(name, characteristics):
         characteristics = dict(characteristics)
-        # ERC000011 requires both; DGVa has neither, and 'not provided' is accepted (sprint 3).
+        # ERC000011 requires both; DGVa has neither, and 'not provided' is accepted.
         characteristics.setdefault('collection date', _text(NOT_PROVIDED))
         characteristics.setdefault('geographic location (country and/or sea)', _text(NOT_PROVIDED))
         return {'name': name, 'characteristics': characteristics}

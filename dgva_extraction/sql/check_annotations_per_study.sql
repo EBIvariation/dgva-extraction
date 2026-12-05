@@ -1,4 +1,4 @@
--- dgva-extraction checks, step "annotations" (ticket 20): for one study, how many of its calls and regions carry each
+-- dgva-extraction checks, step "annotations": for one study, how many of its calls and regions carry each
 -- variant annotation read through an index on the accession (submitter ID, description, attributes,
 -- clinical significance, origin, phenotype description). Variants whose description or attribute values disagree
 -- (several rows) are counted: the reader fails them. Phenotype links, external and sequence links, AC and AN are

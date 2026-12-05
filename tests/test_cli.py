@@ -1,23 +1,15 @@
-"""Ticket 13.5: rows from the database to a VCF through the CLI, with a fake database (no Oracle)."""
+"""Rows from the database to a VCF through the CLI, with a fake database (no Oracle)."""
 import filecmp
 
 import pytest
 
 from conftest import vcf_validator_errors
-from dgva_extraction import cli
-from test_reader import FakeDatabase, experiment_row, placement_row
-
-
-class FakeSession(FakeDatabase):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
+from dgva_extraction import check_steps, cli
+from factories import FakeSession, experiment_row, placement_row
 
 
 def sample_study_rows():
-    """A small study on chromosomes 1 and 2, in database order, with the sprint 1-2 edge cases."""
+    """A small study on chromosomes 1 and 2, in database order, with the reader's edge cases."""
     return [
         placement_row(1, 'esv1', '1', 11, 60, so_term='copy_number_variation', so_id='SO:0001019',
                       placement_method=None),
@@ -243,4 +235,4 @@ def test_duplicate_placements_lists_every_placement_and_how_they_differ(tmp_path
 ])
 def test_describe_duplicates(places, expected):
     rows = [placement(i, 'NotBest', chromosome, start, stop) for i, (chromosome, start, stop) in enumerate(places)]
-    assert cli.describe_duplicates(rows) == expected
+    assert check_steps.describe_duplicates(rows) == expected

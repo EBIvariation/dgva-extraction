@@ -67,7 +67,7 @@ class VariantRecord:
 
     Coordinates are 1-based and inclusive: start is the first affected base and end the last one (the best estimate
     when the variant is imprecise). For an insertion, the sequence is inserted before `start`.
-    A variant written as several records (ticket 10, point 4) gives each record its own `vcf_id`, and carries the
+    A variant written as several records gives each record its own `vcf_id`, and carries the
     accession in INFO EVENT. A breakend record (`breakend`) is written at `start` in breakend notation.
     The confidence intervals are offsets from start and end; when they are not given, they are derived from the
     inner and outer coordinates (see confidence_intervals()).
@@ -95,7 +95,7 @@ class VariantRecord:
     breakend: Optional[Breakend] = None
     # The merged experiment description of a call (D1, G1...): which calls analysis, and so which VCF, it goes to.
     experiment_description: Optional[str] = None
-    # A call's samples and samplesets (submitter IDs), zygosity and copy number (ticket 17): they decide the
+    # A call's samples and samplesets (submitter IDs), zygosity and copy number: they decide the
     # per-sample VCFs the call goes to, and its GT and CN there (dgva_extraction.samples).
     call_samples: Tuple[str, ...] = ()
     call_samplesets: Tuple[str, ...] = ()
@@ -103,12 +103,12 @@ class VariantRecord:
     copy_number: Optional[object] = None
     # Allele-specific copy numbers (VCF 4.4 section 5.6): one <CNV> ALT allele per distinct value, with INFO CN.
     allele_copy_numbers: Tuple[float, ...] = ()
-    # The sequence the submitter gave (VARIANT_CALL_SEQUENCE, ticket 18). Its meaning depends on the type and the
+    # The sequence the submitter gave (VARIANT_CALL_SEQUENCE). Its meaning depends on the type and the
     # study (deleted bases, inserted bases, junction sequence...), so the writer uses it as an allele only when it can
     # verify it, and otherwise writes it in INFO SUBMITTED_SEQUENCE (docs/vcf-representation.md). `sequence`, by
     # contrast, is a sequence known to be the ALT allele.
     submitted_sequence: Optional[str] = None
-    # Tandem repeats (ticket 18): the repeat unit (RUS) and one repeat count per <CNV:TR> ALT allele (RUC).
+    # Tandem repeats: the repeat unit (RUS) and one repeat count per <CNV:TR> ALT allele (RUC).
     repeat_unit: Optional[str] = None
     allele_repeat_counts: Tuple[float, ...] = ()
 

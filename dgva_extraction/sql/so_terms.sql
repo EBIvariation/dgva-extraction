@@ -1,4 +1,4 @@
--- Ticket 10: the variant types in use and their SO terms, to check that etc/symbolic_alleles.yaml has an entry for
+-- The variant types in use and their SO terms, to check that etc/symbolic_alleles.yaml has an entry for
 -- each (dgva-extraction check-types). Counts are over all variants, withdrawn or not.
 -- Binds: none.
 SELECT 'region' AS region_or_call, t.exchange_variant_region_type AS exchange_type, t.sequence_ontology_term AS so_term,

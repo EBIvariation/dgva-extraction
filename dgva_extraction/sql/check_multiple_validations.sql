@@ -1,4 +1,4 @@
--- dgva-extraction checks, step "validations" (ticket 10, point 5): every validation result of the calls validated
+-- dgva-extraction checks, step "validations": every validation result of the calls validated
 -- more than once (about 850,000 of the 2,992,979 rows), to find calls validated by different methods or with mixed
 -- results. Full scans of VARIANT_CALL_VALIDATION (3 M rows): run outside busy hours.
 -- Binds: none.

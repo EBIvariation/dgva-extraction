@@ -1,6 +1,6 @@
-"""Samples and genotypes (sprint 4, ticket 17): which per-sample VCFs a call goes to, and its GT and CN there.
+"""Samples and genotypes: which per-sample VCFs a call goes to, and its GT and CN there.
 
-Agreed in ticket 10 (docs/vcf-representation.md, "File layout and evidence type"):
+The rules (docs/vcf-representation.md, "File layout and evidence type"):
 
 - a call with samples is written in each of its samples' VCFs;
 - a call with no sample but a sampleset goes to the sampleset's pseudo-sample VCF, named after the sampleset's

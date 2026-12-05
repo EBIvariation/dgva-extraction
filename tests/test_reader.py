@@ -1,82 +1,13 @@
-"""Ticket 13: mapping database rows to records, and the edge cases of sprints 1 and 2, with a fake database."""
+"""Mapping database rows to records and their edge cases, with a fake database."""
 from collections import Counter
 
 import pytest
 
 from dgva_extraction.keys import SymbolicAlleles
-from dgva_extraction.reader import (ExtractionError, StudyReader, chromosome_sort_key, placement_class,
-                                     plan_multi_placements, study_side_list)
+from dgva_extraction.placement_plans import chromosome_sort_key, plan_multi_placements
+from dgva_extraction.reader import ExtractionError, StudyReader, placement_class, study_side_list
 from dgva_extraction.record import Breakend, BreakendSide, ConfidenceInterval, RecordKind
-
-
-def placement_row(placement_id, accession, chromosome='1', start=100, stop=200, **overrides):
-    kind = 'region' if accession.startswith(('esv', 'nsv')) else 'call'
-    row = {
-        'placement_id': placement_id, 'accession': accession, 'region_or_call': kind,
-        'so_term': 'copy_number_loss', 'so_id': 'SO:0001743', 'exchange_type': 'copy number loss',
-        'in_type_table': 1, 'assertion_method': 'Merging' if kind == 'region' else None, 'assembly_known': 1,
-        'placement_method': 'Submitted genomic', 'has_remap_score': 0,
-        'chromosome_name': chromosome, 'contig_id': None, 'chromosome': chromosome,
-        'start_pos': start, 'stop_pos': stop, 'outer_start_pos': None, 'inner_start_pos': None,
-        'inner_stop_pos': None, 'outer_stop_pos': None,
-        'ci_start_minus': None, 'ci_start_plus': None, 'ci_stop_minus': None, 'ci_stop_plus': None,
-        'ciposleft': None, 'ciposright': None, 'ciendleft': None, 'ciendright': None,
-        'parent_accession': None, 'parent_in_study': 0, 'parent_withdrawn': 0,
-        'call_experiment_id': 1 if kind == 'call' else None, 'validation_experiment_id': None,
-        'validation_result': None,
-        'sample_links': 0, 'sample_name': None, 'sampleset_links': 0, 'sampleset_name': None,
-        'zygosity': None, 'zygosity_max': None, 'copy_number': None, 'copy_number_max': None,
-        'submitted_type': None, 'hgvs_name': None, 'placement_rank': None, 'cytoband': None, 'alt_status': None,
-        'placement_mutation_order': None, 'call_sequence': None, 'call_repeat_count': None,
-        'region_repeat_counts': None, 'region_repeat_motif': None, 'parent_mutation_order': None,
-        'region_reference_repeat_count': None,
-        'submitter_variant_id': None, 'variant_description': None, 'clinical_significance': None,
-        'variant_origin': None, 'phenotype_description': None, 'submitted_length': None, 'log2_ratio': None,
-        'support_count': None, 'low_quality': None,
-    }
-    row.update(overrides)
-    # Tests give one zygosity or copy number; the query's MAX equals its MIN unless a test says otherwise.
-    for column in ('zygosity', 'copy_number', 'region_reference_repeat_count', 'variant_description',
-                   'submitted_length', 'log2_ratio', 'support_count'):
-        if f'{column}_max' not in overrides:
-            row[f'{column}_max'] = row[column]
-    for what in ('sample', 'sampleset'):
-        if overrides.get(f'{what}_name') and f'{what}_links' not in overrides:
-            row[f'{what}_links'] = 1
-    return row
-
-
-def experiment_row(experiment_id, submitter_id=None, experiment_type='Discovery', study='estd1', has_calls=1,
-                   method='Oligo aCGH', platform='Agilent 244K'):
-    return {'experiment_id': experiment_id, 'study_accession': study,
-            'submitter_experiment_id': submitter_id if submitter_id is not None else experiment_id,
-            'experiment_type': experiment_type, 'method_type': method, 'analysis_type': 'Probe signal intensity',
-            'detection_method': 'Log2 ratio', 'platform_name': platform, 'has_calls': has_calls}
-
-
-# One discovery experiment, ID 1: every call of placement_row() belongs to it unless a test says otherwise.
-DEFAULT_EXPERIMENTS = (experiment_row(1),)
-
-
-class FakeDatabase:
-    def __init__(self, records=(), translocations=(), side_list=(), multi_placements=(),
-                 experiments=DEFAULT_EXPERIMENTS, call_samples=(), taxonomy_id=9606, multi_links=(),
-                 allele_frequencies=(), phenotypes=(), external_links=(), sequence_links=(), allele_counts=(),
-                 breakpoint_orders=()):
-        self.results = {'study_records': list(records), 'translocation_regions': list(translocations),
-                        'study_side_list': list(side_list), 'multi_placement_variants': list(multi_placements),
-                        'study_experiments': list(experiments), 'study_call_samples': list(call_samples),
-                        'assembly_taxonomy': [{'assembly_taxonomy_id': taxonomy_id}],
-                        'study_multi_link_calls': list(multi_links),
-                        'study_allele_frequencies': list(allele_frequencies),
-                        'study_phenotypes': list(phenotypes), 'study_external_links': list(external_links),
-                        'study_sequence_links': list(sequence_links), 'study_allele_counts': list(allele_counts),
-                        'study_breakpoint_orders': list(breakpoint_orders)}
-        self.calls = []
-
-    def stream(self, name, binds):
-        self.calls.append((name, binds))
-        return iter(self.results[name])
+from factories import DEFAULT_EXPERIMENTS, FakeDatabase, experiment_row, placement_row
 
 
 def read(rows, study='estd1', translocations=(), multi_placements=(), experiments=DEFAULT_EXPERIMENTS,
@@ -306,7 +237,7 @@ def test_study_side_list():
     assert 'estd222' in entries[0].detail
 
 
-# --- Ticket 10, point 4: variants with several submitted placements on one assembly ---
+# --- Variants with several submitted placements on one assembly ---
 
 def multi_row(placement_id, accession, chromosome, start, stop=None, so_term='interchromosomal translocation',
               rank='NotBest', order=None, strand=None):
@@ -425,7 +356,7 @@ def test_reader_applies_the_plan_to_the_records():
     assert [(entry.accession, entry.reason) for entry in reader.side_list] == [('nssv5', 'merged_breakpoint')]
 
 
-# --- Ticket 16: experiments and validations ---
+# --- Experiments and validations ---
 
 EXPERIMENTS_16 = (
     experiment_row(1, 2), experiment_row(2, 1),  # identical: both D1 (submitter ID 1 comes first)
@@ -481,7 +412,7 @@ def test_call_linked_to_several_experiments_fails_the_study():
         read(rows, experiments=EXPERIMENTS_16)
 
 
-# --- Ticket 17: samples, zygosity and copy number on the records ---
+# --- Samples, zygosity and copy number on the records ---
 
 def test_calls_carry_their_samples_samplesets_zygosity_and_copy_number():
     rows = [placement_row(1, 'essv1', sample_links=2, zygosity='Heterozygous', copy_number='1'),
@@ -511,7 +442,7 @@ def test_call_link_problems_fail_the_study(overrides, message):
         read([placement_row(1, 'essv1', **overrides)])
 
 
-# --- Gap fields (ticket 18) ---
+# --- Gap fields ---
 
 def test_gap_fields_become_info():
     _, [record] = read([placement_row(1, 'esv1', hgvs_name='NC_000001.10:g.(?_100)_(200_?)del',
@@ -614,7 +545,7 @@ def test_region_with_only_its_reference_count_goes_to_the_side_list():
 
 @pytest.mark.parametrize('overrides, message', [
     ({'region_reference_repeat_count': '[A]5 (ref)', 'region_reference_repeat_count_max': '[A]6 (ref)'},
-     'two reference repeat counts'),
+     'several reference repeat counts that disagree'),
     ({'region_reference_repeat_count': '[A]7 (ref)'}, 'is not one of the region'),
     ({'region_reference_repeat_count': '[A]5'}, 'is not \\[unit\\]count \\(ref\\)'),
 ])
@@ -635,7 +566,7 @@ def test_repeat_values_that_cannot_be_read_fail_the_study(overrides, message):
         read([placement_row(1, accession, so_term='short_tandem_repeat', **overrides)])
 
 
-# --- Variant annotations (ticket 20) ---
+# --- Variant annotations ---
 
 def test_submitter_id_description_and_attributes():
     _, [record] = read([placement_row(1, 'essv1', submitter_variant_id=' var_17 ', variant_description=' Gain ',

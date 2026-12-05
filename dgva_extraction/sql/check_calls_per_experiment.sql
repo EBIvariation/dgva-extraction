@@ -1,4 +1,4 @@
--- dgva-extraction checks, step "calls_per_experiment" (ticket 10, point 5): for one study, the calls with a submitted
+-- dgva-extraction checks, step "calls_per_experiment": for one study, the calls with a submitted
 -- placement on each assembly, per discovery experiment. With the merged experiment descriptions, it gives the exact
 -- number of calls analyses (one per study, submitted assembly and discovery description).
 -- Submitted class as in study_records.sql; withdrawn variants left out. Driven by the study index, but it reads every
