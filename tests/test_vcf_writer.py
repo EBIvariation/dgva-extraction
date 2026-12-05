@@ -602,3 +602,196 @@ def test_variants_written_as_several_records_are_valid(genome, tmp_path):
         pytest.skip('vcf_validator is not installed')
     # vcf_validator warns on a single breakend joined on its right ('.T'), whose ALT doesn't start with REF by design.
     assert [error for error in errors if 'do not share the first nucleotide' not in error] == []
+
+
+def test_writers_sharing_a_small_handle_pool_write_the_same_files(builder, tmp_path):
+    """Ticket 17: many per-sample writers, at most 2 files open; closed parts are reopened in append mode."""
+    from dgva_extraction.vcf_writer import HandlePool
+    pool = HandlePool(max_open=2)
+    records = [call(f'essv{index}', 'copy_number_loss', chromosome, start, start + 5)
+               for index, (chromosome, start) in enumerate([('2', 10), ('2', 30), ('2', 50), ('1', 10), ('1', 40),
+                                                             ('1', 70)])]
+    outputs = {}
+    for pooled in (True, False):
+        writers = [StudyVcfWriter(str(tmp_path / f'{pooled}_{number}.vcf'), builder,
+                                  handle_pool=pool if pooled else None) for number in range(3)]
+        for index, record in enumerate(records):
+            writers[index % 3].write(record)
+            writers[(index + 1) % 3].write(record)
+        for writer in writers:
+            writer.finish()
+        outputs[pooled] = [(tmp_path / f'{pooled}_{number}.vcf').read_text() for number in range(3)]
+    assert outputs[True] == outputs[False]
+    assert pool.reopened > 0
+
+
+def test_handle_pool_for_system_stays_within_the_limit():
+    from dgva_extraction.vcf_writer import HandlePool
+    pool = HandlePool.for_system(reserve=64, cap=100)
+    assert 1 <= pool.max_open <= 100
+
+
+def test_allele_specific_copy_numbers_are_cnv_alleles_with_info_cn(genome, tmp_path):
+    """VCF 4.4 section 5.6: chr1 100 . T <CNV>,<CNV> . . SVLEN=30,30;CN=1,2 GT:CN 1/2:3"""
+    sample_builder = VcfLineBuilder(genome, samples=['S1'])
+    record = call('essv1', 'copy_number_gain', '1', 101, 130, allele_copy_numbers=(1, 2),
+                  samples={'S1': {'GT': '1/2', 'CN': 3}})
+    line = sample_builder.build(record)
+    fields = line.text().split('\t')
+    assert fields[4] == '<CNV>,<CNV>'
+    info = info_dict(fields[7])
+    assert (info['SVLEN'], info['CN'], info['END']) == ('30,30', '1,2', '130')
+    assert 'SVCLAIM' not in info
+    assert fields[8:] == ['GT:CN', '1/2:3']
+    path = tmp_path / 'cnv.vcf'
+    with StudyVcfWriter(str(path), sample_builder, reference_name='GCA_TEST.1') as writer:
+        writer.write(record)
+        writer.finish()
+    errors = vcf_validator_errors(str(path))
+    if errors is not None:
+        # vcf_validator 0.10.2 warns that the record's two <CNV> alleles are a duplicated variant: only a warning,
+        # and the form is the one section 5.6 gives. No error.
+        assert [error for error in errors if not error.endswith('(warning)')] == []
+
+
+def test_allele_specific_copy_numbers_without_samples_get_one_af_per_allele(builder):
+    line = builder.build(call('essv1', 'copy_number_loss', '1', 101, 130, allele_copy_numbers=(0, 1)))
+    info = info_dict(line.text().split('\t')[7])
+    assert (info['CN'], info['AF']) == ('0,1', '.,.')
+
+
+@pytest.mark.parametrize('so_term', ['inversion', 'insertion'])
+def test_allele_specific_copy_numbers_on_other_types_are_refused(builder, so_term):
+    with pytest.raises(RecordError, match='allele-specific copy numbers on a'):
+        builder.build(call('essv1', so_term, '1', 101, 130, allele_copy_numbers=(1, 2)))
+
+
+def test_confidence_intervals_have_one_pair_per_cnv_allele(builder):
+    """VCF 4.4: CIPOS and CIEND are Number=., two values per ALT allele."""
+    record = call('essv1', 'copy_number_gain', '1', 101, 130, allele_copy_numbers=(1, 2),
+                  ci_pos=ConfidenceInterval(-5, 5), ci_end=ConfidenceInterval(None, 0))
+    info = info_dict(builder.build(record).text().split('\t')[7])
+    assert (info['CIPOS'], info['CIEND']) == ('-5,5,-5,5', '.,0,.,0')
+    single = info_dict(builder.build(call('essv2', 'copy_number_gain', '1', 101, 130,
+                                          ci_pos=ConfidenceInterval(-5, 5))).text().split('\t')[7])
+    assert single['CIPOS'] == '-5,5'
+
+
+# --- Submitted sequences and repeats (ticket 18) ---
+
+def test_deletion_whose_sequence_is_the_reference_is_a_sequence_allele(builder):
+    # CHR1 62-70 is TTGCATGCA; the base before, at 61, is the IUPAC code R, written A (normalise_reference).
+    line = builder.build(call('essv1', 'deletion', '1', 62, 70, submitted_sequence='ttgcatgca'))
+    assert (line.pos, line.ref, line.alt, line.symbolic_allele) == (61, 'ATTGCATGCA', 'A', None)
+    info = info_dict(line.text().split('\t')[7])
+    assert 'SUBMITTED_SEQUENCE' not in info and 'SVLEN' not in info
+    assert line.submitted_sequence_written_as == 'deleted_sequence_allele'
+
+
+def test_deleted_sequence_at_position_one_is_padded_after(builder):
+    line = builder.build(call('essv1', 'deletion', '1', 1, 4, submitted_sequence='ACGT'))
+    assert (line.pos, line.ref, line.alt) == (1, 'ACGTA', 'A')
+
+
+@pytest.mark.parametrize('so_term, start, end, sequence, kwargs', [
+    ('deletion', 62, 70, 'TTGCATGCC', {}),                                    # differs from the reference
+    ('deletion', 62, 70, 'TGCATGCA', {}),                                     # shifted by one base
+    ('deletion', 62, 70, 'TTGCATGCA', {'ci_pos': ConfidenceInterval(-5, 5)}),  # imprecise
+    ('deletion', 62, 70, 'TTG-ATGCA', {}),                                    # not bases
+    ('insertion', 62, 62, 'GGG', {}),                                          # insertions are never verified
+    ('copy_number_gain', 62, 70, 'TTGCATGCA', {}),                            # not a deletion type
+])
+def test_unverified_sequences_go_to_submitted_sequence(builder, so_term, start, end, sequence, kwargs):
+    line = builder.build(call('essv1', so_term, '1', start, end, submitted_sequence=sequence, **kwargs))
+    assert line.alt.startswith('<')
+    assert info_dict(line.text().split('\t')[7])['SUBMITTED_SEQUENCE'] == sequence
+    assert line.submitted_sequence_written_as == 'submitted_sequence_info'
+
+
+def test_submitted_sequence_on_a_breakend_is_kept_in_info(builder):
+    record = call('essv1', 'interchromosomal_translocation', '1', 62, 62, submitted_sequence='TTTAAA',
+                  breakend=Breakend(BreakendSide.LEFT, '2', 10, BreakendSide.RIGHT))
+    line = builder.build(record)
+    assert '[' in line.alt and info_dict(line.text().split('\t')[7])['SUBMITTED_SEQUENCE'] == 'TTTAAA'
+
+
+def test_odd_submitted_sequence_is_percent_encoded(builder):
+    line = builder.build(call('essv1', 'insertion', '1', 62, 62, submitted_sequence='at(poly:t)n;x=1'))
+    assert info_dict(line.text().split('\t')[7])['SUBMITTED_SEQUENCE'] == 'at(poly:t)n%3Bx%3D1'
+
+
+def test_repeat_counts_are_one_cnv_tr_allele_each(builder, tmp_path):
+    record = region('esv1', 'short_tandem_repeat', '1', 71, 90, repeat_unit='GGCCAATTGG',
+                    allele_repeat_counts=(1.5, 2, 3))
+    line = builder.build(record)
+    assert line.alt == '<CNV:TR>,<CNV:TR>,<CNV:TR>'
+    info = info_dict(line.text().split('\t')[7])
+    assert (info['RUC'], info['RUS'], info['SVLEN'], info['AF']) == (
+        '1.5,2,3', 'GGCCAATTGG,GGCCAATTGG,GGCCAATTGG', '20,20,20', '.,.,.')
+    path = tmp_path / 'tr.vcf'
+    with StudyVcfWriter(str(path), builder, reference_name='GCA_TEST.1') as writer:
+        writer.write(record)
+        writer.finish()
+    errors = vcf_validator_errors(str(path))
+    if errors is not None:
+        assert [error for error in errors if not error.endswith('(warning)')] == []
+
+
+def test_repeat_count_without_unit_is_refused(builder):
+    with pytest.raises(RecordError, match='needs RUS or RUL'):
+        builder.build(region('esv1', 'short_tandem_repeat', '1', 71, 90, allele_repeat_counts=(2,)))
+
+
+def test_repeat_counts_on_another_type_are_refused(builder):
+    with pytest.raises(RecordError, match='repeat counts on a deletion record'):
+        builder.build(call('essv1', 'deletion', '1', 71, 90, repeat_unit='A', allele_repeat_counts=(2,)))
+
+
+def test_statistics_count_how_sequences_were_written(builder, tmp_path):
+    path = tmp_path / 'seq.vcf'
+    with StudyVcfWriter(str(path), builder, reference_name='GCA_TEST.1') as writer:
+        writer.write(call('essv1', 'deletion', '1', 62, 70, submitted_sequence='TTGCATGCA'))
+        writer.write(call('essv2', 'insertion', '1', 80, 80, submitted_sequence='GG'))
+        writer.finish()
+    rows = writer.statistics.rows()
+    assert ('submitted_sequence', 'deleted_sequence_allele', 1) in rows
+    assert ('submitted_sequence', 'submitted_sequence_info', 1) in rows
+
+
+# --- Submitted length (ticket 20) ---
+
+@pytest.mark.parametrize('so_term, length, svlen', [
+    ('insertion', 350, '350'),                    # no length from the coordinates: the submitted one
+    ('mobile-element insertion', -350, '350'),
+    ('deletion', -1337, '20'),                    # from the coordinates; the submitted value is kept beside it
+    ('translocation', 40, '.'),                   # an allele the file defines has no length
+])
+def test_svlen_of_an_insertion_comes_from_the_submitted_length(builder, so_term, length, svlen):
+    line = builder.build(call('essv1', so_term, '1', 21, 40, info={'SUBMITTED_VARIANT_LENGTH': length}))
+    info = dict(line.info)
+    assert info['SVLEN'] == svlen
+    assert info['SUBMITTED_VARIANT_LENGTH'] == str(length)
+
+
+def test_vcf_with_the_ticket_20_fields_is_valid(genome, tmp_path):
+    info = {'SUBMITTER_VARIANT_ID': 'var 17', 'DESCRIPTION': 'Gain; seen twice, in 2 = 3 families',
+            'CLNSIG': ['Likely_pathogenic'], 'VARIANT_ORIGIN': 'Tested - inconclusive', 'SOMATIC': True,
+            'PHENOTYPE': ['HP:0001250', 'MeSH:D002524'],
+            'PHENOTYPE_DESCRIPTION': 'Developmental delay AND/OR other significant developmental anomalies',
+            'EXTERNAL_LINKS': ['ClinVar:SCV000584789', 'PubMed:20016485'],
+            'EVIDENCE_SEQUENCE_LINKS': ["TRACE:TRACE_NAME='96919121' AND NCBI_PROJECT_ID=29893"],
+            'INNER_FLANK_5_PRIME_LINKS': ['dbSNP:rs13072188'], 'SUBMITTED_VARIANT_LENGTH': -20,
+            'LOG2_RATIO': -0.41, 'SUPPORT_COUNT': 12, 'LOW_QUALITY': True, 'AC': [3], 'AN': 400}
+    records = [call('essv1', 'deletion', '1', 21, 40, info=info),
+               call('essv2', 'insertion', '1', 50, 50, info={'SUBMITTED_VARIANT_LENGTH': 350}),
+               region('esv3', 'copy_number_loss', '1', 60, 70, parents=(), info={'MUTATION_ORDER': [None, 7]})]
+    write_vcf(genome, tmp_path / 'test.vcf', records, samples=())
+    lines = data_lines(tmp_path / 'test.vcf')
+    written = info_dict(lines[0][7])
+    assert written['DESCRIPTION'] == 'Gain%3B seen twice%2C in 2 %3D 3 families'
+    assert written['EVIDENCE_SEQUENCE_LINKS'] == "TRACE:TRACE_NAME%3D'96919121' AND NCBI_PROJECT_ID%3D29893"
+    assert 'LOW_QUALITY' in written and 'SOMATIC' in written
+    assert info_dict(lines[1][7])['SVLEN'] == '350'
+    errors = vcf_validator_errors(str(tmp_path / 'test.vcf'))
+    if errors is not None:
+        assert errors == []

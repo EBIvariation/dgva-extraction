@@ -93,11 +93,33 @@ class VariantRecord:
     placement_id: Optional[int] = None
     vcf_id: Optional[str] = None
     breakend: Optional[Breakend] = None
+    # The merged experiment description of a call (D1, G1...): which calls analysis, and so which VCF, it goes to.
+    experiment_description: Optional[str] = None
+    # A call's samples and samplesets (submitter IDs), zygosity and copy number (ticket 17): they decide the
+    # per-sample VCFs the call goes to, and its GT and CN there (dgva_extraction.samples).
+    call_samples: Tuple[str, ...] = ()
+    call_samplesets: Tuple[str, ...] = ()
+    zygosity: Optional[str] = None
+    copy_number: Optional[object] = None
+    # Allele-specific copy numbers (VCF 4.4 section 5.6): one <CNV> ALT allele per distinct value, with INFO CN.
+    allele_copy_numbers: Tuple[float, ...] = ()
+    # The sequence the submitter gave (VARIANT_CALL_SEQUENCE, ticket 18). Its meaning depends on the type and the
+    # study (deleted bases, inserted bases, junction sequence...), so the writer uses it as an allele only when it can
+    # verify it, and otherwise writes it in INFO SUBMITTED_SEQUENCE (docs/vcf-representation.md). `sequence`, by
+    # contrast, is a sequence known to be the ALT allele.
+    submitted_sequence: Optional[str] = None
+    # Tandem repeats (ticket 18): the repeat unit (RUS) and one repeat count per <CNV:TR> ALT allele (RUC).
+    repeat_unit: Optional[str] = None
+    allele_repeat_counts: Tuple[float, ...] = ()
 
     def __post_init__(self):
         self.kind = RecordKind(self.kind)
         self.so_term = normalise_so_term(self.so_term)
         self.parents = tuple(self.parents)
+        self.call_samples = tuple(self.call_samples)
+        self.call_samplesets = tuple(self.call_samplesets)
+        self.allele_copy_numbers = tuple(self.allele_copy_numbers)
+        self.allele_repeat_counts = tuple(self.allele_repeat_counts)
 
     @property
     def id(self):

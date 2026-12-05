@@ -39,7 +39,8 @@ The first run failed on the **metadata** only, which says what the sprint 4 meta
   (country and/or sea)`; the missing-value term `not provided` is accepted.
 - The Data Access & Sharing statement must be acknowledged (`statements`), as for any submission.
 - `fileSize` given in the metadata JSON came out empty after eva-sub-cli's formatting step and failed the schema
-  ("must be number"); leaving out `fileSize` and `md5` lets eva-sub-cli compute them. A tool quirk to report.
+  ("must be number"); leaving out `fileSize` and `md5` lets eva-sub-cli compute them. A tool quirk to report. The
+  cause, found in ticket 19, is the symlinked VCFs (section "Metadata JSON").
 
 **Every key of the table** (second run, the same day): the test submission was extended with made-up values for the
 sprint 4 keys (`CN` in INFO and FORMAT, `RUC`/`RUS` on a `<CNV:TR>`, `HGVS`, `CYTOBAND`, `MUTATION_ORDER`,
@@ -59,7 +60,7 @@ long, descriptive name; no key for a value encoded elsewhere. `etc/vcf_keys.yaml
 | Key | Field | Number | Type | Reserved (4.4) | Source | Sprint |
 |---|---|---|---|---|---|---|
 | `END` | INFO | 1 | Integer | yes | stop (or outer/inner stop); `POS` for insertions | 3 |
-| `SVLEN` | INFO | A | Integer | yes | stop − start + 1; `.` for insertions and the alleles the file defines | 3 |
+| `SVLEN` | INFO | A | Integer | yes | stop − start + 1; for insertions, the submitted length (`insertion_length`) where there is one, else `.`; `.` for the alleles the file defines | 3 and 4 |
 | `IMPRECISE` | INFO | 0 | Flag | yes | any CI bound not 0 | 3 |
 | `CIPOS`, `CIEND` | INFO | 2 | Integer | yes | `CIPOS*`/`CIEND*`, else `CI_START`/`CI_STOP`, else inner/outer | 3 |
 | `SVCLAIM` | INFO | A | String | yes | `D` by default, which copy number gain/loss also imply (point 2 below) | 3 |
@@ -75,14 +76,22 @@ long, descriptive name; no key for a value encoded elsewhere. `etc/vcf_keys.yaml
 | `CN` | INFO | A | Float | yes | copy number (incl. the `estd214`/`estd219` load tables) | 4 |
 | `AF` | INFO | A | Float | yes | allele frequency (incl. the `estd219` load table); `.` on every line of a VCF with no samples | 3 |
 | `RUC`, `RUS` | INFO | A, . | Float, String | yes | repeat counts and motifs (`nstd128`) | 4 |
+| `REFERENCE_REPEAT_COUNT` | INFO | 1 | Float | no | the region's reference repeat count, left out of its ALT alleles (`nstd128`) | 4 |
 | `HGVS`, `CYTOBAND` | INFO | ., 1 | String | no | `VARIANT_PLACEMENT_HGVS`, `VARIANT_PLACEMENT_CYTOBAND` | 4 |
-| `MUTATION_ORDER` | INFO | . | Integer | no | `VAR_PLAC_MUTATION_ORDER` (369 rows) | 4 |
+| `MUTATION_ORDER` | INFO | . | Integer | no | `VAR_PLAC_MUTATION_ORDER` (369 rows), `LINKED_VARIANT_MUTATION_ORDER`, and `LINKED_VAR_BREAKPOINT_ORDER` where it carries information (`nstd133`, `estd236`) | 4 |
 | `PLACEMENT_ALT_STATUS` | INFO | 1 | String | no | `VARIANT_PLACEMENT_ALT_STATUS` (`nstd19` only); not a repeat of the rank (point 5) | 4 |
 | `VALIDATION_RESULT` | INFO | . | String | no | `<experiment description ID>:<result>` (`Pass`, `Fail`, `Inconclusive`), one per validation; replaces the reserved `VALIDATED` (point 5) | 4 |
 | `SUBMITTED_SEQUENCE` | INFO | 1 | String | no | a sequence that is not an allele (gap row 89) | 4 |
-| `SUBMITTER_VARIANT_ID`, `DESCRIPTION`, `PHENOTYPE`, `EXTERNAL_LINKS` | INFO | 1, 1, ., . | String | no | `edge-cases.md` section 4c | 4 |
-| `CLNSIG` | INFO | . | String | no | clinical significance; the ClinVar/dbVar name, kept so that tools recognise it | 4 |
-| `AC`, `AN`, `SOMATIC` | INFO | A, 1, 0 | Integer, Integer, Flag | yes | `edge-cases.md` section 4c | 4 |
+| `SUBMITTER_VARIANT_ID`, `DESCRIPTION` | INFO | 1 | String | no | `VARIANT_STUDY.SUBMITTER_VARIANT_ID`, `VARIANT_DESCRIPTION` (calls and regions) | 4 (ticket 20) |
+| `CLNSIG` | INFO | . | String | no | `VARIANT_CALL_CLIN_SIGNIF`, ClinVar style (`Likely_pathogenic`); the ClinVar/dbVar name, kept so that tools recognise it | 4 (ticket 20) |
+| `VARIANT_ORIGIN` | INFO | 1 | String | no | `VARIANT_CALL_ORIGIN` as submitted (`Germline`, `de novo`, `Tested - inconclusive`…) | 4 (ticket 20) |
+| `SOMATIC` | INFO | 0 | Flag | yes | origin `Somatic`, as well as `VARIANT_ORIGIN=Somatic` | 4 (ticket 20) |
+| `PHENOTYPE`, `PHENOTYPE_DESCRIPTION` | INFO | ., 1 | String | no | `VARIANT_CALL_PHENOTYPE` → `PHENOTYPE_CV` as `<database>:<ID>` (`HP:0001250`, `MeSH:D002524`, `OMIM:106210`); `VARIANT_CALL_PHENO_DESCRIPTION` | 4 (ticket 20) |
+| `EXTERNAL_LINKS` | INFO | . | String | no | `VARIANT_CALL_EXT_LINK` → `EXTERNAL_LINK` as `<database>:<ID>` (`ClinVar:SCV000584789`) | 4 (ticket 20) |
+| `EVIDENCE_SEQUENCE_LINKS`, `SUPPORTING_SEQUENCE_LINKS`, `VARIANT_SEQUENCE_LINKS`, `INNER_FLANK_5_PRIME_LINKS`, `INNER_FLANK_3_PRIME_LINKS` | INFO | . | String | no | `VAR_CALL_SUPPORT_EXT_LINK`, one key per sequence type (`evidence_seq`, `support_seq`, `variant_seq`, `5_inner_flank`, `3_inner_flank`) | 4 (ticket 20) |
+| `SUBMITTED_VARIANT_LENGTH` | INFO | 1 | Integer | no | `VARIANT_ATTRIBUTE` `insertion_length`: the submitted length of calls of every type, sign kept | 4 (ticket 20) |
+| `LOG2_RATIO`, `SUPPORT_COUNT`, `LOW_QUALITY` | INFO | 1, 1, 0 | Float, Integer, Flag | no | `VARIANT_ATTRIBUTE` `log2_value`, `support_count`, `is_low_quality` | 4 (ticket 20) |
+| `AC`, `AN` | INFO | A, 1 | Integer | yes | `ALLELE_COUNT`, `ALLELE_NUMBER` (duplicate rows removed) | 4 (ticket 20) |
 | `GT` | FORMAT | 1 | String | yes | zygosity of the call's sample and the species' ploidy (rule 4) | 4 |
 | `CN` | FORMAT | 1 | Float | yes | copy number of the call's sample | 4 |
 
@@ -94,6 +103,37 @@ metadata), the validation experiment (metadata). Old names: `TYPESOID` → `VC`,
 
 Header lines and INFO keys are written in the order of `vcf_keys.yaml`, and only the keys that a VCF uses are in its
 header.
+
+### Variant annotations (sprint 4, ticket 20; decided 2026-12-04)
+
+- **Links flagged `INVALID`** in `EXTERNAL_LINK` are written like the others. They are submitted data, and the flag's
+  meaning is undocumented (probably a curator's mark that the link didn't resolve).
+  `checks --step annotations` counts them for the DGVa JSON (ticket 21).
+- **Supporting sequence links** get one key per sequence type, because the type says what the link proves. They
+  should later inform `SVCLAIM`: evidence that spans a junction (traces, clones) points to `J` (`edge-cases.md`,
+  section 1b).
+- **`insertion_length`** is, in practice, the submitted length of calls of every type: 59% of a 0.1% sample are on
+  deletions. Some deletions give it as negative (VCF 4.2 `SVLEN` style). It is written as `SUBMITTED_VARIANT_LENGTH`
+  everywhere, sign kept. On insertions, whose length the coordinates can't give, it also fills `SVLEN` with its
+  absolute value, as dbVar does.
+- **`support_count`** is not `DP`: 16 of its 18 studies are array studies (probes or markers). Only `nstd31` and
+  `nstd39` call from read depth, and even there the unit isn't given.
+- **`is_low_quality`** is an INFO flag, not a `FILTER`: tools keep the records by default.
+- **Origin:** `VARIANT_ORIGIN` always, and the reserved `SOMATIC` flag as well on somatic calls, for tools that read
+  it.
+- **Clinical significance** is written ClinVar style, spaces as underscores (`Likely pathogenic` →
+  `Likely_pathogenic`), so that tools that parse ClinVar's `CLNSIG` read it.
+- **Phenotypes:** `<database>:<ID>` in the database's own name (`HP`, `MeSH`, `OMIM`, `MedGen`, `Orphanet`, `MONDO`,
+  `DO`); an ID that already carries its prefix is not prefixed again. Terms flagged `INVALID` in `PHENOTYPE_CV` are
+  kept.
+- **Several values that disagree** fail the study: descriptions, attributes, and `AC`/`AN` beyond their known duplicate
+  rows. Clinical significance, origin and phenotype description have one row per call (whole tables, 2026-12-04).
+- **No data, so nothing written:** `VARIANT_EVENT` (event ID), `VARIANT_CALL_MODE_OF_INHERIT` and `VARIANT_MATE` are
+  empty (exact counts, 2026-12-04); no load ever inserted into them. Translocations given with one placement therefore
+  stay `<TRA>`: no mate can be found in the database. The only mates ever submitted are in a 2015 `estd192` file that
+  the 2018 reload replaced.
+- **Already read:** the strand and the `From`/`To` breakpoint order of placements, which give the breakend pairs
+  (point 4). Strand needs no key elsewhere.
 
 ## Record rules
 
@@ -212,12 +252,133 @@ Calls with no individual sample, and calls with several samples (agreed 2026-11-
 - **A call linked to several samples is written in each sample's VCF**, under the same accession. It can be merged
   later if needed. The writer's one-record-per-accession rule applies within a file.
 
+Implemented in sprint 4, ticket 17 (2026-12-03, `dgva_extraction/samples.py`):
+- **File names:** `<study>_<assembly>[_<description>].<sample>.calls.vcf`. The description part is there when the
+  study has several calls analyses (ticket 16). In the sample part, characters other than letters, digits, `.`, `-`
+  and `_` become `_`. Two samples whose names, or file names, are the same fail the study. Some studies use bare
+  numbers as sample IDs (`nstd83`: `1` to `10`), which are valid VCF sample names.
+- **Header lines:** `##DGVa_sample=<name>` and `##DGVa_sample_type=sample|sampleset|unspecified`.
+- **`<study>.samples.tsv`** lists each VCF sample with its type, DGVa ID, BioSample accession and number of calls
+  (over all assemblies). It is input for the metadata (ticket 19).
+- **Ploidy:** the assembly's taxonomy ID comes from `GENOME_ASSEMBLY`. Organelle sequences are recognised from the
+  assembly report (`Assigned-Molecule-Location/Type` `Mitochondrion`, `Chloroplast`…), not by name, because the VCF
+  names contigs by accession.
+- **`CN` (VCF 4.4 section 5.6, agreed 2026-12-03):** FORMAT `CN` is the sample's total copy number. INFO `CN` holds
+  allele-specific copy numbers only:
+  - `VARIANT_CALL_COPY_NUMBER.COPY_NUMBER` is text, and a value of two numbers (`nstd37`: 89 calls, `2,3`, `1,2`…)
+    is one copy number per copy. It is written as one `<CNV>` ALT allele per distinct value, with `SVLEN`, `AF`,
+    `CIPOS` and `CIEND` repeated per allele, INFO `CN` the values, `GT` from the alleles (`1/2`, or `1/1` for `2,2`)
+    and FORMAT `CN` their sum: `<CNV>,<CNV> … CN=1,5 GT:CN 1/2:6`. The exact type stays in `VC`. The number of values
+    must match the ploidy;
+  - a total copy number in a VCF with no sample column has nowhere to go (INFO `CN` would misstate it), so the
+    record is refused (`invalid_copy_number`). None in the sample studies.
+- **`CIPOS`, `CIEND`:** `Number=.`, one pair per ALT allele (VCF 4.4), changed from `Number=2` with the `<CNV>,<CNV>`
+  records. vcf-validator 0.10.2 enforces the count.
+- **vcf-validator 0.10.2 warns** that the two `<CNV>` alleles of one record are a duplicated variant. It is a warning
+  only, and the form is the one section 5.6 gives.
+- **Open files:** every writer shares one pool of open files, sized from the system's limit (at most 4,096). When
+  the limit is reached, parts are closed and reopened in append mode, and the statistics record how many times
+  (`files_reopened`).
+
 Still open with this layout:
 - **Number of files:** about 2,500 per assembly for `estd214` and 2,750 for `nstd37`. eva-sub-cli validates each file,
   and eva-submission brokers each to ENA. Count the samples per study, and check with the core team (ticket 14).
 - **eva-sub-cli's manual fallback parser** (`file_utils.py:128`, used only when pysam fails) tests `find('AF=')` as
   a boolean: true when `AF=` is missing, false when `AF` is the first INFO key. Report it to the eva-sub-cli
   maintainers.
+
+## Metadata JSON (sprint 4, ticket 19; decided 2026-12-04)
+
+`dgva-extraction metadata --study <study> --extraction-dir <extract output> --reference-dir <dir> --output-dir
+<submission dir>` writes one eva-sub-cli submission directory per study, all its assemblies together:
+- `metadata.json`;
+- the study's VCFs, hard-linked;
+- each assembly report, symlinked;
+- one FASTA per assembly cut down to the sequences the VCFs use (`<study>_<assembly>.reference.fna`);
+- `vcf_mapping_file.csv`;
+- `<study>.metadata_losses.tsv`: what eva-sub-cli can't hold, input for the DGVa JSON (ticket 21).
+
+It reads the VCFs' `##DGVa_*` header lines and `<study>.samples.tsv` from `extract`, and the database with one query
+per table group (`sql/metadata_*.sql`, each under 0.2 s on `estd214`).
+
+**Project:** a new EVA project for every study.
+- `title`: `<display name> (DGVa study <study>)`, which keeps the 168 display names shorter than 20 characters
+  (`GoNL`) above the schema's minimum.
+- `description`: the study description, then "Migrated from DGVa study <study>, study type <type> (<type
+  description>)."
+- `centre`: the first contact's affiliation.
+- `publications`: `PubMed:<id>`.
+- `links`: `DGVA:<study>`, the study URL (`<url>|DGVa study URL`), and the dbGaP and EGA IDs.
+- The 4 studies with a BioProject (3 `PRJNA`, `PRJEB5829`) keep it as a peer project, not as `projectAccession`:
+  ENA only lets a project's owner add analyses to it.
+- `taxId`: the study's organism. For the 6 studies with several, it is the taxonomy of their assemblies when they
+  share one (`estd118`, `nstd19` → 10090; `nstd8` → 9606). Otherwise it is the taxonomy with the most VCF files
+  (`nstd82` → 9606), and the losses file records it.
+- No hold date: every DGVa hold date is past.
+
+**submitterDetails: the study's DGVa contacts**, the submitter first, then the first, senior and other authors, each
+contact once.
+- `laboratory` and `centre` are the affiliation, since DGVa has no laboratory.
+- Missing values stay empty ("partial contacts", decided 2026-12-04). This affects 15 studies: in 11, contacts lack
+  only the affiliation; `nstd37`, `nstd75` and `nstd102` have no contact with both a last name and an email.
+- The schema requires an address in `email`, so a contact with no email, or with one that isn't an address (3:
+  `GLESSNER.chop.edu`), gets the placeholder `noreply@example.com` (decided 2026-12-04, after `nstd37` failed on
+  empty emails).
+- The losses file lists each gap. `estd235` has no contact at all and fails.
+
+**Analyses:** for each submitted assembly, one regions analysis, plus one calls analysis per calling experiment
+description (ticket 16).
+- Aliases: `<study>_<assembly>_regions` and `<study>_<assembly>_<description>_calls`.
+- `referenceGenome`: the assembly report's GenBank accession (`GCA_000001405.1` for `GCF_000001405.13`).
+- `evidenceType`: `genotype` when the analysis's VCFs have sample columns, otherwise `allele_frequency`.
+- `platform`: the description's platforms, without `Not reported`. `software`: its detection methods.
+- `links`: the experiments' external IDs (`GEO:GSE16896`, `SRA:SRP044331`, `ENA:ERP000687`, `AE:E-MTAB-40`,
+  `dbGaP:…`) and URLs. None is a run accession, so `runAccessions` stays empty.
+- `description`: the DGVa experiment type, description ID, submitter experiment IDs, method, analysis, detection and
+  platform, so nothing of the experiment is lost.
+- **`experimentType`**, from eva-sub-cli's fixed list:
+
+  | DGVa method type (calling descriptions) | `experimentType` | Loses |
+  |---|---|---|
+  | `Sequencing`, analysis `Genotyping` | Genotyping by sequencing | — |
+  | `Sequencing`, any other analysis (read depth, paired-end, split read, assembly, alignment) | Whole genome sequencing | whether it was exome or targeted (DGVa doesn't say) |
+  | `Oligo aCGH`, `SNP array`, `BAC aCGH`, `ROMA` | Genotyping by array | the array type |
+  | `Merging`, `Curated`, `Multiple`, `Not provided` | Curation | — |
+  | `qPCR`, `PCR`, `MLPA`, `FISH`, `Microsatellite genotyping`, `Optical mapping` (no fitting term) | Curation | the method (listed in the losses file) |
+  | several methods that map to different terms | Curation | listed in the losses file |
+  | the regions analysis | Curation | regions aggregate the calls; their experiments are in the calls analyses |
+
+**Samples:** every VCF sample, with `sampleInVCF`. Each is listed in its calls analyses and in every analysis whose
+VCFs have no sample column: the regions, and a study's single calls VCF. eva-sub-cli skips the name check for
+`allele_frequency` analyses but needs at least one sample in each (2026-11-20).
+- **A BioSample accession where one is found** (`dgva_extraction/biosamples.py`). No DGVa sample has
+  `BIOSAMPLE_ACCESSION`, so the lookup goes through `SAMPLE_EXT_LINK`:
+  - `estd215`'s 767 `BioSD` links are used as they are;
+  - Coriell IDs (16,548 samples in 61 studies, about 3,800 IDs: `GM`, `HG`, `NA`…) are looked up in BioSamples. The
+    first choice is the Coriell catalogue record (`cell line` = the GM ID, `INSDC center name` = Coriell: GM12878 →
+    `SAMN00801888`). The second is the 1000 Genomes record (the name in group `GSB-264`, the original `SAME<n>`
+    preferred: HG00096 → `SAME123268`).
+  - Answers are cached in a file. Only public cell-line IDs are sent.
+  - eva-sub-cli doesn't require a collection date or location on BioSamples created before 2023, which covers both
+    sets of records.
+- **Otherwise a new `bioSampleObject`** named `<study>_<sample>`, with:
+  - the ERC000011 fields `collection date` and `geographic location (country and/or sea)` set to `not provided`;
+  - `taxId`, `scientificName` and `species` from the subject, or else from the study;
+  - `sex` (Male/Female; Unknown → `not provided`), `population`, `age`, `cell type`, `karyotype` and `subject id`;
+  - one `<database> ID` per external link (`CORIELL ID`, `JAX ID`, `GEO ID`).
+- **Pseudo-samples** (ticket 17) are `bioSampleObject`s whose `description` says they are not individuals:
+  - a sampleset: "DGVa sampleset <id> of study <study>: a pool of <size> samples, not an individual…", with its name,
+    size, type, sex, population, description and phenotypes;
+  - `<study>_unspecified_samples`: "calls submitted without a sample or a sampleset";
+  - a study with no VCF sample at all gets one study-level `<study>_unspecified_samples` with no `sampleInVCF`,
+    listed in every analysis.
+- Not written, and listed in the losses file: subject phenotypes (`SUBJECT_PHENOTYPE`), and the study's samples that
+  are in no VCF.
+
+**eva-sub-cli quirk (found 2026-12-04):** Nextflow records file sizes under the resolved path (`readlink -f`), so a
+symlinked VCF is never matched to its metadata entry. `fileSize` and `md5` then come out empty and fail the schema
+("must be number"). This was the sprint 3 "fileSize" failure. The VCFs are therefore hard-linked into the
+submission directory. Report it to the eva-sub-cli maintainers.
 
 ## Choices from the gap table (ticket 10, step 2)
 
@@ -229,6 +390,74 @@ Decided with the key names (point 5 below, 2026-11-20).
 | `PLACEMENTS` always, or only when not `Single` (row 116) | **Dropped** (point 5): `EVENT` and the record IDs show the variants with several placements. |
 | `SUBMITTED_VARIANT_TYPE` (rows 86, 108) | Only where it differs from the Exchange type beyond case and `_`/`-` |
 | Placement method | Per line for non-default methods; the study default in the metadata; a header line for the null-method studies (rule 5) |
+
+### Implemented in sprint 4, ticket 18 (2026-12-04)
+
+Profiled on the whole database on 2026-12-04 before deciding (ad hoc read-only queries; the per-study counts come from
+`dgva-extraction checks --step gaps`).
+
+- **Per placement:** `HGVS` (`VARIANT_PLACEMENT_HGVS`), `PLACEMENT_RANK` (now on every record, not only variants
+  with several placements), `CYTOBAND` (`nstd40`, `nstd41` only), `PLACEMENT_ALT_STATUS` (`nstd19` only).
+  `HGVS` is left out when it is the placeholder `NOT_GIVEN`: 7,880,582 of the table's 50.7 M rows (all of
+  `nstd128`'s regions), counted 2026-12-04. The rest are `accession:g.` names (42.8 M) and 28,607 others, such as
+  `GPC_` patch accessions and two-allele `[…];[…]` names, written as they are.
+- **`MUTATION_ORDER`** (`estd192`; `nstd133` and `estd236` since ticket 20):
+  - on a call, its order within each parent region, one value per region in the order of `PARENT_REGION_ACCESSION`,
+    `.` where a region gives none. It comes from `LINKED_VARIANT_MUTATION_ORDER` (`estd192`) or
+    `LINKED_VAR_BREAKPOINT_ORDER`, the same notion for complex rearrangements: the order of the junction calls in their
+    complex chromosomal rearrangement region, 1…n (merged on 2026-12-05). Two different orders for one region fail the
+    study. `LINKED_VAR_BREAKPOINT_ORDER` is left out where it carries no information. In `estd212`, `estd216` and
+    `estd206` (72,972 calls), every order is the trailing number of the call's submitter ID (`variant_call_97` → 97),
+    already in `SUBMITTER_VARIANT_ID`. In single-call regions (`nstd115`, 29,142), it is always 1.
+  - It is not related to `MATEID`, which joins the two breakends of one call (from the placements' `From`/`To`).
+    `EVENT` on a junction call is the call's own accession, so an `EVENT_ORDER` would read as an order within the
+    call;
+  - on a region placement, the placement's own order (`VAR_PLAC_MUTATION_ORDER`). That table also names the call
+    the placement mirrors; the call accession is not written. Both on one record fails the study.
+- **`SUBMITTED_VARIANT_TYPE`:** written when the submitted type differs from DGVa's beyond case, spaces, `_` and
+  `-`. Most differences are real: `alu insertion` submitted as `mobile element insertion` (2.2 M calls), a
+  `copy number variation` region submitted as `Deletion` (1.2 M).
+- **`AF`** (`ALLELE_FREQUENCY`, 5 studies): the table has no primary key and no index, and holds every value 2 or 3
+  times (`nstd126`, `nstd134`, `nstd137`, `nstd144`; always the same value). It is read once per study
+  (`study_allele_frequencies.sql`), one value per call; two different values fail the study. A per-row lookup scanned
+  the table and made `nstd37`'s query 2.5 times slower.
+- **Sequences (`VARIANT_CALL_SEQUENCE`, decided 2026-12-04).** What a sequence holds depends on the type and the
+  study. In a sample of 300 compared with the reference:
+  - deletions hold the deleted bases, placed exactly on start..end (`nstd6`, `nstd90`) or shifted by a base with a
+    span that doesn't match (`estd194`, `estd199`);
+  - insertions and indels hold the inserted bases, before or after `start`, sometimes with an anchor base
+    (`estd214`), which the reference can't confirm;
+  - translocations hold junction sequence; tandem repeats the repeat allele; `estd219`'s 1.7 M rows are empty.
+
+  So a sequence becomes an allele only when it can be verified: a deletion type (`<DEL>` and its subtypes), precise,
+  with one ALT allele, whose sequence (A, C, G, T, N, any case) equals the reference from start to end. It is written
+  `REF` = padding base + deleted bases, `ALT` = padding base (the following base at position 1), with no `END` or
+  `SVLEN`. Every other sequence keeps the symbolic allele and goes, as submitted, to `SUBMITTED_SEQUENCE`
+  (percent-encoded where VCF needs it). The statistics count each way (`submitted_sequence` rows).
+  This settles three refusals of section 1 of `edge-cases.md`: `sequence_not_allele`, `alt_equals_ref` and
+  `imprecise_with_sequence` can't occur for a submitted sequence; they stay as guards for `sequence`, an ALT allele
+  set in code.
+- **Tandem repeats (`nstd128` only, decided 2026-12-04).**
+  - Calls (4.4 M): the count carries its unit, `[AAAC]10`, so `RUS=AAAC;RUC=10` on `<CNV:TR>`. A bare number gives
+    `RUC` with no unit, which the writer refuses (`missing_repeat_unit`); none in the database.
+  - Regions (1.3 M): a motif and a list of counts (`10,11,8,9`, the counts seen in the region's calls), written as
+    one `<CNV:TR>` allele per distinct count, sorted: `<CNV:TR>,<CNV:TR>,<CNV:TR>,<CNV:TR>` with `RUC=8,9,10,11`,
+    `RUS` the motif once per allele, and `SVLEN`, `AF`, `CIPOS`, `CIEND` per allele.
+  - Counts can be partial units (`0.5`, `0.16667`): `RUC` is a Float.
+  - **The reference count is not an ALT allele (decided 2026-12-04).** One call per region (1,328,521) is the
+    region's reference count, written `[ATT]8 (ref)`. As in the submitter's lobSTR VCFs on dbVar's FTP
+    (`by_study/genotype/nstd128/`, where the reference count is INFO `REF=12.0` and only the other counts are ALT
+    alleles):
+    - the `(ref)` call goes to the side list (`reference_allele_call`);
+    - the region leaves the reference count out of its alleles and writes it as `REFERENCE_REPEAT_COUNT`:
+      `10,11,8,9` with `[ATT]8 (ref)` gives `RUC=9,10,11;REFERENCE_REPEAT_COUNT=8`;
+    - a region whose only count is the reference one has no variant allele: side list (`reference_allele_only`).
+
+    dbVar's GVF writes the `(ref)` calls as ordinary calls, told apart only by the submitter alias
+    (`chr11_32049_ref`), and shows no counts.
+  - Every `nstd128` call is a `short tandem repeat`, so `repeat_key_without_tandem_repeat` can't occur there.
+  - A count that is neither `[unit]count` nor a number, a region count that isn't a number, or a motif with no
+    count fails the study.
 
 ## Decisions on the representation
 

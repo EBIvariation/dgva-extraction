@@ -29,10 +29,13 @@ class PloidyMap:
             text = resources.files('dgva_extraction').joinpath('etc', 'ploidy.yaml').read_text()
         return cls(yaml.safe_load(text))
 
-    def ploidy(self, taxonomy_id, chromosome):
+    def ploidy(self, taxonomy_id, chromosome, organelle=False):
+        """Organelle genomes (from the assembly report) are haploid; other exceptions are listed by name."""
         entry = self._species.get(int(taxonomy_id))
         if entry is None:
             raise GenotypeError(f'Taxonomy {taxonomy_id} is not in etc/ploidy.yaml')
+        if organelle:
+            return 1
         return int((entry.get('chromosomes') or {}).get(chromosome, entry['ploidy']))
 
 

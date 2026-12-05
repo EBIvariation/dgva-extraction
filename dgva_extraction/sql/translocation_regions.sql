@@ -2,6 +2,7 @@
 -- regions, nstd83; "Whole variants: measured" in reference/dgva-oracle-schema.md).
 -- One row per such region and supporting call placement on the assembly. Only submitted placements of the calls, of
 -- non-withdrawn regions and calls. The reader positions the region from these rows.
+-- The region's submitter ID and description (ticket 20) repeat on each of its rows.
 -- Binds: study (a study accession), assembly (an assembly accession).
 SELECT
     vs.variant_accession AS accession,
@@ -14,7 +15,12 @@ SELECT
     m.variant_placement_method AS placement_method,
     COALESCE(NULLIF(cp.chromosome_name, 'NOT_GIVEN'), ctg.contig_id) AS chromosome,
     COALESCE(st.start_pos, os.outer_start_pos, i_s.inner_start_pos) AS start_pos,
-    COALESCE(sp.stop_pos, op.outer_stop_pos, i_p.inner_stop_pos) AS stop_pos
+    COALESCE(sp.stop_pos, op.outer_stop_pos, i_p.inner_stop_pos) AS stop_pos,
+    vs.submitter_variant_id,
+    (SELECT MIN(d.variant_description) FROM dgva.variant_description d
+     WHERE d.variant_accession = vs.variant_accession) AS variant_description,
+    (SELECT MAX(d.variant_description) FROM dgva.variant_description d
+     WHERE d.variant_accession = vs.variant_accession) AS variant_description_max
 FROM dgva.variant_study vs
     JOIN dgva.variant_region r ON r.variant_region_accession = vs.variant_accession
     LEFT JOIN dgva.variant_region_type_cv rt ON rt.exchange_variant_region_type = r.exchange_variant_region_type

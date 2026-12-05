@@ -22,15 +22,56 @@ def placement_row(placement_id, accession, chromosome='1', start=100, stop=200, 
         'ci_start_minus': None, 'ci_start_plus': None, 'ci_stop_minus': None, 'ci_stop_plus': None,
         'ciposleft': None, 'ciposright': None, 'ciendleft': None, 'ciendright': None,
         'parent_accession': None, 'parent_in_study': 0, 'parent_withdrawn': 0,
+        'call_experiment_id': 1 if kind == 'call' else None, 'validation_experiment_id': None,
+        'validation_result': None,
+        'sample_links': 0, 'sample_name': None, 'sampleset_links': 0, 'sampleset_name': None,
+        'zygosity': None, 'zygosity_max': None, 'copy_number': None, 'copy_number_max': None,
+        'submitted_type': None, 'hgvs_name': None, 'placement_rank': None, 'cytoband': None, 'alt_status': None,
+        'placement_mutation_order': None, 'call_sequence': None, 'call_repeat_count': None,
+        'region_repeat_counts': None, 'region_repeat_motif': None, 'parent_mutation_order': None,
+        'region_reference_repeat_count': None,
+        'submitter_variant_id': None, 'variant_description': None, 'clinical_significance': None,
+        'variant_origin': None, 'phenotype_description': None, 'submitted_length': None, 'log2_ratio': None,
+        'support_count': None, 'low_quality': None,
     }
     row.update(overrides)
+    # Tests give one zygosity or copy number; the query's MAX equals its MIN unless a test says otherwise.
+    for column in ('zygosity', 'copy_number', 'region_reference_repeat_count', 'variant_description',
+                   'submitted_length', 'log2_ratio', 'support_count'):
+        if f'{column}_max' not in overrides:
+            row[f'{column}_max'] = row[column]
+    for what in ('sample', 'sampleset'):
+        if overrides.get(f'{what}_name') and f'{what}_links' not in overrides:
+            row[f'{what}_links'] = 1
     return row
 
 
+def experiment_row(experiment_id, submitter_id=None, experiment_type='Discovery', study='estd1', has_calls=1,
+                   method='Oligo aCGH', platform='Agilent 244K'):
+    return {'experiment_id': experiment_id, 'study_accession': study,
+            'submitter_experiment_id': submitter_id if submitter_id is not None else experiment_id,
+            'experiment_type': experiment_type, 'method_type': method, 'analysis_type': 'Probe signal intensity',
+            'detection_method': 'Log2 ratio', 'platform_name': platform, 'has_calls': has_calls}
+
+
+# One discovery experiment, ID 1: every call of placement_row() belongs to it unless a test says otherwise.
+DEFAULT_EXPERIMENTS = (experiment_row(1),)
+
+
 class FakeDatabase:
-    def __init__(self, records=(), translocations=(), side_list=(), multi_placements=()):
+    def __init__(self, records=(), translocations=(), side_list=(), multi_placements=(),
+                 experiments=DEFAULT_EXPERIMENTS, call_samples=(), taxonomy_id=9606, multi_links=(),
+                 allele_frequencies=(), phenotypes=(), external_links=(), sequence_links=(), allele_counts=(),
+                 breakpoint_orders=()):
         self.results = {'study_records': list(records), 'translocation_regions': list(translocations),
-                        'study_side_list': list(side_list), 'multi_placement_variants': list(multi_placements)}
+                        'study_side_list': list(side_list), 'multi_placement_variants': list(multi_placements),
+                        'study_experiments': list(experiments), 'study_call_samples': list(call_samples),
+                        'assembly_taxonomy': [{'assembly_taxonomy_id': taxonomy_id}],
+                        'study_multi_link_calls': list(multi_links),
+                        'study_allele_frequencies': list(allele_frequencies),
+                        'study_phenotypes': list(phenotypes), 'study_external_links': list(external_links),
+                        'study_sequence_links': list(sequence_links), 'study_allele_counts': list(allele_counts),
+                        'study_breakpoint_orders': list(breakpoint_orders)}
         self.calls = []
 
     def stream(self, name, binds):
@@ -38,9 +79,10 @@ class FakeDatabase:
         return iter(self.results[name])
 
 
-def read(rows, study='estd1', translocations=(), multi_placements=()):
-    reader = StudyReader(FakeDatabase(rows, translocations, multi_placements=multi_placements), study,
-                         'GCA_000001405.1')
+def read(rows, study='estd1', translocations=(), multi_placements=(), experiments=DEFAULT_EXPERIMENTS,
+         multi_links=()):
+    reader = StudyReader(FakeDatabase(rows, translocations, multi_placements=multi_placements,
+                                      experiments=experiments, multi_links=multi_links), study, 'GCA_000001405.1')
     return reader, list(reader.records())
 
 
@@ -381,3 +423,366 @@ def test_reader_applies_the_plan_to_the_records():
         ('nssv5', 100, 900), ('nssv6', 950, 950), ('nssv6_2', 50, 50)]
     assert records[1].breakend == Breakend(BreakendSide.LEFT, '15', 50, BreakendSide.LEFT)
     assert [(entry.accession, entry.reason) for entry in reader.side_list] == [('nssv5', 'merged_breakpoint')]
+
+
+# --- Ticket 16: experiments and validations ---
+
+EXPERIMENTS_16 = (
+    experiment_row(1, 2), experiment_row(2, 1),  # identical: both D1 (submitter ID 1 comes first)
+    experiment_row(3, 3, platform='Illumina 1M'),  # D2
+    experiment_row(4, 4, 'Validation', method='PCR', has_calls=0),  # V1
+    experiment_row(5, 5, 'Validation', method='FISH', has_calls=0),  # V2
+    experiment_row(6, 6, 'Genotyping', has_calls=0),  # G1, no calls
+)
+
+
+def test_calls_carry_their_merged_experiment_description():
+    rows = [placement_row(1, 'essv1', call_experiment_id=1), placement_row(2, 'essv2', start=110,
+                                                                           call_experiment_id=2),
+            placement_row(3, 'essv3', start=120, call_experiment_id=3), placement_row(4, 'esv4', start=130)]
+    reader, records = read(rows, experiments=EXPERIMENTS_16)
+    assert [record.experiment_description for record in records] == ['D1', 'D1', 'D2', None]
+    assert reader.descriptions.calling_descriptions('estd1') == ['D1', 'D2']
+    assert reader.counts['calls_with_description_D1'] == 2
+    assert ('study_experiments', {'study': 'estd1'}) in reader.database.calls
+
+
+def test_validation_results_one_per_validation_in_a_fixed_order():
+    rows = [placement_row(1, 'essv1', validation_experiment_id=5, validation_result='Fail'),
+            placement_row(1, 'essv1', validation_experiment_id=4, validation_result='Pass'),
+            # Repeated by a second parent: counted once.
+            placement_row(1, 'essv1', validation_experiment_id=4, validation_result='Pass'),
+            placement_row(1, 'essv1', validation_experiment_id=4, validation_result='Inconclusive')]
+    reader, records = read(rows, experiments=EXPERIMENTS_16)
+    assert records[0].info['VALIDATION_RESULT'] == ['V1:Inconclusive', 'V1:Pass', 'V2:Fail']
+    assert (reader.counts['calls_validated'], reader.counts['validation_results']) == (1, 3)
+
+
+def test_unvalidated_call_has_no_validation_result():
+    _, records = read([placement_row(1, 'essv1')])
+    assert 'VALIDATION_RESULT' not in records[0].info
+
+
+@pytest.mark.parametrize('overrides, message', [
+    ({'call_experiment_id': None}, 'call with no experiment'),
+    ({'call_experiment_id': 99}, 'experiment 99 is not an experiment of study estd1'),
+    ({'call_experiment_id': 4}, 'Validation experiment 4, not a discovery or genotyping'),
+    ({'validation_experiment_id': 99, 'validation_result': 'Pass'}, 'validated by experiment 99'),
+    ({'validation_experiment_id': 4, 'validation_result': None}, 'with no result'),
+])
+def test_experiment_problems_fail_the_study(overrides, message):
+    with pytest.raises(ExtractionError, match=message):
+        read([placement_row(1, 'essv1', **overrides)], experiments=EXPERIMENTS_16)
+
+
+def test_call_linked_to_several_experiments_fails_the_study():
+    rows = [placement_row(1, 'essv1', call_experiment_id=1), placement_row(1, 'essv1', call_experiment_id=3)]
+    with pytest.raises(ExtractionError, match='several experiments: 1, 3'):
+        read(rows, experiments=EXPERIMENTS_16)
+
+
+# --- Ticket 17: samples, zygosity and copy number on the records ---
+
+def test_calls_carry_their_samples_samplesets_zygosity_and_copy_number():
+    rows = [placement_row(1, 'essv1', sample_links=2, zygosity='Heterozygous', copy_number='1'),
+            placement_row(2, 'essv2', start=110, sampleset_name='POOL'),
+            placement_row(3, 'essv3', start=120, sample_name='S3'),
+            placement_row(4, 'essv4', start=125),
+            placement_row(5, 'esv5', start=130)]
+    multi = [{'accession': 'essv1', 'link_type': 'sample', 'link_id': 1, 'name': 'S1'},
+             {'accession': 'essv1', 'link_type': 'sample', 'link_id': 2, 'name': 'S2'}]
+    reader, records = read(rows, multi_links=multi)
+    assert [(r.call_samples, r.call_samplesets, r.zygosity, r.copy_number) for r in records] == [
+        (('S1', 'S2'), (), 'Heterozygous', '1'), ((), ('POOL',), None, None), (('S3',), (), None, None),
+        ((), (), None, None), ((), (), None, None)]
+    assert (reader.counts['calls_with_several_samples'], reader.counts['calls_with_sampleset_only'],
+            reader.counts['calls_with_neither_sample_nor_sampleset']) == (1, 1, 1)
+    assert reader.taxonomy_id == 9606
+
+
+@pytest.mark.parametrize('overrides, message', [
+    ({'zygosity': 'Heterozygous', 'zygosity_max': 'Homozygous'}, 'several zygosities that disagree'),
+    ({'copy_number': '1', 'copy_number_max': '3'}, 'several copy numbers that disagree'),
+    ({'sample_links': 1, 'sample_name': None}, 'linked to a sample that is missing or has no submitter ID'),
+    ({'sample_links': 2}, '2 sample links, but 0 listed'),
+])
+def test_call_link_problems_fail_the_study(overrides, message):
+    with pytest.raises(ExtractionError, match=message):
+        read([placement_row(1, 'essv1', **overrides)])
+
+
+# --- Gap fields (ticket 18) ---
+
+def test_gap_fields_become_info():
+    _, [record] = read([placement_row(1, 'esv1', hgvs_name='NC_000001.10:g.(?_100)_(200_?)del',
+                                      placement_rank='BestAvailable', cytoband='1p36.33', alt_status='Known',
+                                      submitted_type='Copy-number loss')])
+    assert record.info['HGVS'] == ['NC_000001.10:g.(?_100)_(200_?)del']
+    assert record.info['PLACEMENT_RANK'] == 'BestAvailable'
+    assert (record.info['CYTOBAND'], record.info['PLACEMENT_ALT_STATUS']) == ('1p36.33', 'Known')
+    # Same type as DGVa's beyond case and separators: not written.
+    assert 'SUBMITTED_VARIANT_TYPE' not in record.info
+
+
+def test_hgvs_placeholder_is_not_written():
+    _, [record] = read([placement_row(1, 'esv1', hgvs_name='NOT_GIVEN')])
+    assert 'HGVS' not in record.info
+
+
+def test_submitted_type_is_written_when_it_differs():
+    reader, [record] = read([placement_row(1, 'esv1', exchange_type='copy number variation',
+                                           submitted_type=' Deletion ')])
+    assert record.info['SUBMITTED_VARIANT_TYPE'] == 'Deletion'
+    assert reader.counts['submitted_type_differs'] == 1
+
+
+def test_allele_frequency_is_read_once_per_call():
+    database = FakeDatabase([placement_row(1, 'essv1'), placement_row(2, 'essv2', start=300, stop=400)],
+                            allele_frequencies=[{'accession': 'essv1', 'allele_frequency': 0.0084}])
+    records = list(StudyReader(database, 'nstd144', 'GCA_1').records())
+    assert [record.info.get('AF') for record in records] == [[0.0084], None]
+
+
+def test_allele_frequencies_that_disagree_fail_the_study():
+    database = FakeDatabase([placement_row(1, 'essv1')],
+                            allele_frequencies=[{'accession': 'essv1', 'allele_frequency': 0.1},
+                                                {'accession': 'essv1', 'allele_frequency': 0.2}])
+    with pytest.raises(ExtractionError, match='several allele frequencies'):
+        list(StudyReader(database, 'nstd144', 'GCA_1').records())
+
+
+def test_call_mutation_order_follows_its_parents():
+    rows = [placement_row(1, 'essv1', parent_accession=parent, parent_in_study=1, parent_mutation_order=order)
+            for parent, order in (('esv2', 2), ('esv1', None))]
+    _, [record] = read(rows)
+    assert record.parents == ('esv1', 'esv2')
+    assert record.info['MUTATION_ORDER'] == [None, 2]
+
+
+def test_region_placement_mutation_order():
+    _, [record] = read([placement_row(1, 'esv1', placement_mutation_order=3)])
+    assert record.info['MUTATION_ORDER'] == [3]
+
+
+def test_mutation_order_in_both_places_fails_the_study():
+    with pytest.raises(ExtractionError, match='both in its regions and on its placement'):
+        read([placement_row(1, 'essv1', parent_accession='esv1', parent_in_study=1, parent_mutation_order=1,
+                            placement_mutation_order=1)])
+
+
+def test_call_sequence_is_kept_for_the_writer():
+    _, [record] = read([placement_row(1, 'essv1', call_sequence='ACGT')])
+    assert record.submitted_sequence == 'ACGT' and record.sequence is None
+
+
+@pytest.mark.parametrize('count, unit, counts', [
+    ('[AAAC]10', 'AAAC', (10,)), ('[aaaaac]0.5', 'AAAAAC', (0.5,)), ('7', None, (7,)),
+])
+def test_call_repeat_counts(count, unit, counts):
+    _, [record] = read([placement_row(1, 'essv1', so_term='short_tandem_repeat', call_repeat_count=count)])
+    assert (record.repeat_unit, record.allele_repeat_counts) == (unit, counts)
+
+
+def test_region_repeat_counts_are_one_allele_each_sorted():
+    _, [record] = read([placement_row(1, 'esv1', so_term='short_tandem_repeat', region_repeat_counts='10,11,8,9,10',
+                                      region_repeat_motif='att')])
+    assert (record.repeat_unit, record.allele_repeat_counts) == ('ATT', (8, 9, 10, 11))
+
+
+def test_reference_repeat_call_goes_to_the_side_list():
+    reader, records = read([placement_row(1, 'essv1', so_term='short_tandem_repeat', call_repeat_count='[ATT]8 (ref)',
+                                          parent_accession='esv1', parent_in_study=1)])
+    assert records == []
+    [entry] = reader.side_list
+    assert (entry.accession, entry.reason) == ('essv1', 'reference_allele_call')
+    assert entry.detail == 'reference repeat count 8 of region(s) esv1'
+
+
+def test_region_leaves_out_its_reference_count():
+    _, [record] = read([placement_row(1, 'esv1', so_term='short_tandem_repeat', region_repeat_counts='10,11,8,9',
+                                      region_repeat_motif='ATT', region_reference_repeat_count='[ATT]8 (ref)')])
+    assert record.allele_repeat_counts == (9, 10, 11)
+    assert record.info['REFERENCE_REPEAT_COUNT'] == 8
+
+
+def test_region_with_only_its_reference_count_goes_to_the_side_list():
+    reader, records = read([placement_row(1, 'esv1', so_term='short_tandem_repeat', region_repeat_counts='6',
+                                          region_repeat_motif='ATG', region_reference_repeat_count='[ATG]6 (ref)')])
+    assert records == []
+    assert [entry.reason for entry in reader.side_list] == ['reference_allele_only']
+
+
+@pytest.mark.parametrize('overrides, message', [
+    ({'region_reference_repeat_count': '[A]5 (ref)', 'region_reference_repeat_count_max': '[A]6 (ref)'},
+     'two reference repeat counts'),
+    ({'region_reference_repeat_count': '[A]7 (ref)'}, 'is not one of the region'),
+    ({'region_reference_repeat_count': '[A]5'}, 'is not \\[unit\\]count \\(ref\\)'),
+])
+def test_region_reference_counts_that_cannot_be_used_fail_the_study(overrides, message):
+    with pytest.raises(ExtractionError, match=message):
+        read([placement_row(1, 'esv1', so_term='short_tandem_repeat', region_repeat_counts='5,6',
+                            region_repeat_motif='A', **overrides)])
+
+
+@pytest.mark.parametrize('overrides, message', [
+    ({'call_repeat_count': '(AT)n'}, 'neither \\[unit\\]count nor a number'),
+    ({'region_repeat_counts': '5,x', 'region_repeat_motif': 'A'}, 'are not numbers'),
+    ({'region_repeat_motif': 'A'}, 'a repeat motif with no repeat count'),
+])
+def test_repeat_values_that_cannot_be_read_fail_the_study(overrides, message):
+    accession = 'essv1' if 'call_repeat_count' in overrides else 'esv1'
+    with pytest.raises(ExtractionError, match=message):
+        read([placement_row(1, accession, so_term='short_tandem_repeat', **overrides)])
+
+
+# --- Variant annotations (ticket 20) ---
+
+def test_submitter_id_description_and_attributes():
+    _, [record] = read([placement_row(1, 'essv1', submitter_variant_id=' var_17 ', variant_description=' Gain ',
+                                      submitted_length='-1337', log2_ratio='-0.41', support_count='12',
+                                      low_quality='1')])
+    assert record.info['SUBMITTER_VARIANT_ID'] == 'var_17'
+    assert record.info['DESCRIPTION'] == 'Gain'
+    assert record.info['SUBMITTED_VARIANT_LENGTH'] == -1337
+    assert record.info['LOG2_RATIO'] == -0.41
+    assert record.info['SUPPORT_COUNT'] == 12
+    assert record.info['LOW_QUALITY'] is True
+
+
+def test_region_gets_the_variant_fields_but_not_the_call_fields():
+    _, [record] = read([placement_row(1, 'esv1', submitter_variant_id='r1', low_quality='1',
+                                      clinical_significance='Pathogenic', variant_origin='Germline')])
+    assert record.info['SUBMITTER_VARIANT_ID'] == 'r1' and record.info['LOW_QUALITY'] is True
+    assert 'CLNSIG' not in record.info and 'VARIANT_ORIGIN' not in record.info
+
+
+@pytest.mark.parametrize('overrides, message', [
+    ({'variant_description': 'a', 'variant_description_max': 'b'}, 'several descriptions that disagree'),
+    ({'submitted_length': '10', 'submitted_length_max': '12'}, 'several submitted lengths that disagree'),
+    ({'submitted_length': '1.5'}, 'is not an integer'),
+    ({'support_count': 'ten'}, 'is not an integer'),
+    ({'log2_ratio': 'high'}, 'is not a number'),
+    ({'low_quality': '0'}, 'is not 1'),
+])
+def test_attribute_values_that_cannot_be_written_fail_the_study(overrides, message):
+    with pytest.raises(ExtractionError, match=message):
+        read([placement_row(1, 'essv1', **overrides)])
+
+
+@pytest.mark.parametrize('submitted, written', [
+    ('Likely pathogenic', ['Likely_pathogenic']),
+    ('Uncertain significance', ['Uncertain_significance']),
+    ('not provided', ['not_provided']),
+    ('Pathogenic', ['Pathogenic']),
+])
+def test_clinical_significance_is_written_in_clinvar_style(submitted, written):
+    _, [record] = read([placement_row(1, 'essv1', clinical_significance=submitted)])
+    assert record.info['CLNSIG'] == written
+
+
+@pytest.mark.parametrize('origin, somatic', [('Somatic', True), ('de novo', False), ('Tested - inconclusive', False)])
+def test_origin_is_written_and_somatic_also_as_the_flag(origin, somatic):
+    _, [record] = read([placement_row(1, 'essv1', variant_origin=origin)])
+    assert record.info['VARIANT_ORIGIN'] == origin
+    assert record.info.get('SOMATIC', False) is somatic
+
+
+def test_phenotypes_are_database_references_and_the_description_is_kept():
+    database = FakeDatabase([placement_row(1, 'essv1', phenotype_description='Celiac disease')],
+                            phenotypes=[{'accession': 'essv1', 'database_name': 'HP', 'database_id': '0001250'},
+                                        {'accession': 'essv1', 'database_name': 'MeSH', 'database_id': 'D002524'},
+                                        {'accession': 'essv1', 'database_name': 'HP', 'database_id': 'HP:0000003'}])
+    [record] = list(StudyReader(database, 'nstd37', 'GCA_1').records())
+    assert record.info['PHENOTYPE'] == ['HP:0001250', 'MeSH:D002524', 'HP:0000003']
+    assert record.info['PHENOTYPE_DESCRIPTION'] == 'Celiac disease'
+
+
+def test_links_go_to_one_key_per_kind_and_invalid_ones_are_kept_and_counted():
+    database = FakeDatabase(
+        [placement_row(1, 'essv1')],
+        external_links=[{'accession': 'essv1', 'database_name': 'ClinVar', 'database_id': 'SCV000584789',
+                         'invalid': 1},
+                        {'accession': 'essv1', 'database_name': 'PubMed', 'database_id': '20016485', 'invalid': 0}],
+        sequence_links=[{'accession': 'essv1', 'sequence_type': '5_inner_flank', 'database_name': 'dbSNP',
+                         'database_id': 'rs13072188', 'invalid': 0},
+                        {'accession': 'essv1', 'sequence_type': '3_inner_flank', 'database_name': 'dbSNP',
+                         'database_id': 'rs6786950', 'invalid': 0},
+                        {'accession': 'essv1', 'sequence_type': 'evidence_seq', 'database_name': 'TRACE',
+                         'database_id': "TRACE_NAME='96919121' AND NCBI_PROJECT_ID=29893", 'invalid': 1}])
+    reader = StudyReader(database, 'nstd30', 'GCA_1')
+    [record] = list(reader.records())
+    assert record.info['EXTERNAL_LINKS'] == ['ClinVar:SCV000584789', 'PubMed:20016485']
+    assert record.info['INNER_FLANK_5_PRIME_LINKS'] == ['dbSNP:rs13072188']
+    assert record.info['INNER_FLANK_3_PRIME_LINKS'] == ['dbSNP:rs6786950']
+    assert record.info['EVIDENCE_SEQUENCE_LINKS'] == ["TRACE:TRACE_NAME='96919121' AND NCBI_PROJECT_ID=29893"]
+    assert reader.counts['invalid_external_links'] == 1 and reader.counts['invalid_evidence_sequence_links'] == 1
+
+
+def test_unknown_sequence_type_fails_the_study():
+    database = FakeDatabase([placement_row(1, 'essv1')],
+                            sequence_links=[{'accession': 'essv1', 'sequence_type': 'probe_seq', 'database_name': 'X',
+                                             'database_id': '1', 'invalid': 0}])
+    with pytest.raises(ExtractionError, match="'probe_seq' has no INFO key"):
+        list(StudyReader(database, 'nstd1', 'GCA_1').records())
+
+
+def test_allele_count_and_number_and_their_duplicates():
+    rows = [{'accession': 'essv1', 'key_name': 'AC', 'value': 3}, {'accession': 'essv1', 'key_name': 'AN', 'value': 400}]
+    [record] = list(StudyReader(FakeDatabase([placement_row(1, 'essv1')], allele_counts=rows), 'nstd134',
+                                'GCA_1').records())
+    assert (record.info['AC'], record.info['AN']) == ([3], 400)
+    rows.append({'accession': 'essv1', 'key_name': 'AC', 'value': 4})
+    with pytest.raises(ExtractionError, match='several AC values that disagree'):
+        list(StudyReader(FakeDatabase([placement_row(1, 'essv1')], allele_counts=rows), 'nstd134',
+                         'GCA_1').records())
+
+
+def breakpoint_order(call, region, order, submitter_id='DGAP127_1', calls_in_region=3):
+    return {'accession': call, 'parent_accession': region, 'breakpoint_order': order,
+            'submitter_variant_id': submitter_id, 'calls_in_region': calls_in_region}
+
+
+def parent_rows(accession, *parents):
+    return [placement_row(1, accession, parent_accession=parent, parent_in_study=1) for parent in parents]
+
+
+def test_breakpoint_order_within_a_complex_region_is_written_as_the_mutation_order():
+    database = FakeDatabase(parent_rows('nssv1', 'nsv2', 'nsv1'), breakpoint_orders=[breakpoint_order('nssv1', 'nsv2', 7)])
+    [record] = list(StudyReader(database, 'nstd133', 'GCA_1').records())
+    assert record.parents == ('nsv1', 'nsv2')
+    assert record.info['MUTATION_ORDER'] == [None, 7]
+
+
+def test_breakpoint_orders_that_are_the_submitter_id_number_are_left_out():
+    orders = [breakpoint_order('essv1', 'esv1', 97, submitter_id='variant_call_97'),
+              breakpoint_order('essv2', 'esv1', 98, submitter_id='variant_call_98')]
+    database = FakeDatabase(parent_rows('essv1', 'esv1'), breakpoint_orders=orders)
+    reader = StudyReader(database, 'estd212', 'GCA_1')
+    [record] = list(reader.records())
+    assert 'MUTATION_ORDER' not in record.info
+    assert reader.counts['breakpoint_order_left_out_submitter_id_number'] == 2
+
+
+def test_breakpoint_order_of_a_single_call_region_is_left_out():
+    database = FakeDatabase(parent_rows('nssv1', 'nsv1'),
+                            breakpoint_orders=[breakpoint_order('nssv1', 'nsv1', 1, submitter_id='t1x', calls_in_region=1)])
+    reader = StudyReader(database, 'nstd115', 'GCA_1')
+    [record] = list(reader.records())
+    assert 'MUTATION_ORDER' not in record.info
+    assert reader.counts['breakpoint_order_left_out_single_call_region'] == 1
+
+
+def test_mutation_and_breakpoint_orders_that_differ_fail_the_study():
+    rows = [placement_row(1, 'essv1', parent_accession='esv1', parent_in_study=1, parent_mutation_order=2)]
+    database = FakeDatabase(rows, breakpoint_orders=[breakpoint_order('essv1', 'esv1', 3)])
+    with pytest.raises(ExtractionError, match='a mutation order and a breakpoint order that differ'):
+        list(StudyReader(database, 'estd192', 'GCA_1').records())
+
+
+def test_translocation_region_keeps_its_submitter_id_and_description():
+    rows = [placement_row(2, 'nssv2', chromosome='1', start=500, stop=500)]
+    translocation = dict(translocation_row('nsv9', 'nssv2', '1', 500, 500, 2), submitter_variant_id='t(5;18)',
+                         variant_description='Balanced', variant_description_max='Balanced')
+    _, records = read(rows, study='nstd83', translocations=[translocation])
+    assert records[1].info == {'REGION_ASSERTION_METHOD': 'Merging', 'SUBMITTER_VARIANT_ID': 't(5;18)',
+                               'DESCRIPTION': 'Balanced'}

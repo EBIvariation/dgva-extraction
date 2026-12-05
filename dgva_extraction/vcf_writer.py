@@ -16,9 +16,10 @@ returns them. Each contig is written to its own temporary file as records arrive
 are held in memory), and the files are joined in assembly-report order at the end.
 """
 import os
+import resource
 import shutil
 import tempfile
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -98,6 +99,8 @@ class VcfLine:
     format_keys: List[str] = field(default_factory=list)
     sample_values: List[List[str]] = field(default_factory=list)
     symbolic_allele: Optional[str] = None
+    # How a submitted sequence was written (ticket 18): 'deleted_sequence_allele' or 'submitted_sequence_info'.
+    submitted_sequence_written_as: Optional[str] = None
 
     def text(self):
         info = ';'.join(key if value is None else f'{key}={value}' for key, value in self.info) or '.'
@@ -109,6 +112,11 @@ class VcfLine:
 
     def sort_key(self):
         return self.pos, self.id, self.text()
+
+
+# VCF 4.4 section 5.6: alleles that carry a copy number, and the type whose allele, <CNV>, holds allele-specific ones.
+COPY_NUMBER_ALLELES = frozenset({'CNV', 'DEL', 'DUP'})
+COPY_NUMBER_TERM = 'copy_number_variation'
 
 
 class VcfLineBuilder:
@@ -131,6 +139,25 @@ class VcfLineBuilder:
         allele_entry = self.alleles.for_term(record.so_term)
         if allele_entry is None:
             raise RecordError('unknown_type', f'{record.accession}: type {record.so_term!r} is not in the allele table')
+        alt_count = 1
+        if record.allele_copy_numbers:
+            # VCF 4.4 section 5.6: allele-specific copy numbers are <CNV> alleles, one per distinct copy number, with
+            # INFO CN. Only for copy-number types, never mixed with other alleles.
+            if allele_entry.allele not in COPY_NUMBER_ALLELES or record.breakend is not None or record.sequence:
+                raise RecordError('allele_copy_numbers_on_other_type',
+                                  f'{record.accession}: allele-specific copy numbers on a {record.so_term} record')
+            allele_entry = self.alleles.for_term(COPY_NUMBER_TERM)
+            alt_count = len(record.allele_copy_numbers)
+        if record.allele_repeat_counts:
+            # VCF 4.4: RUC has one value per ALT allele, so each repeat count is its own <CNV:TR> allele.
+            if allele_entry.allele != TANDEM_REPEAT_ALLELE or record.breakend is not None or record.sequence:
+                raise RecordError('repeat_key_without_tandem_repeat',
+                                  f'{record.accession}: repeat counts on a {record.so_term} record, which is not '
+                                  f'<{TANDEM_REPEAT_ALLELE}>')
+            if record.allele_copy_numbers:
+                raise RecordError('allele_copy_numbers_on_other_type',
+                                  f'{record.accession}: allele-specific copy numbers on a tandem repeat')
+            alt_count = len(record.allele_repeat_counts)
         self._check_coordinates(record, contig, allele_entry.end_is_pos)
 
         info: Dict[str, object] = {}
@@ -140,8 +167,18 @@ class VcfLineBuilder:
                                          or (interval.upper is not None and interval.upper < 0)):
                 raise RecordError('invalid_confidence_interval',
                                   f'{record.accession}: {name} {interval.vcf_values()} does not contain 0')
+        deleted_sequence = self._verified_deleted_sequence(record, contig, allele_entry, alt_count, ci_pos, ci_end)
+        sequence_written_as = None
+        if record.submitted_sequence:
+            sequence_written_as = 'deleted_sequence_allele' if deleted_sequence else 'submitted_sequence_info'
+            if not deleted_sequence:
+                info['SUBMITTED_SEQUENCE'] = record.submitted_sequence
         if record.breakend is not None:
             pos, ref, alt = self._breakend_alleles(record, contig)
+            symbolic = None
+            is_tandem_repeat = False
+        elif deleted_sequence:
+            pos, ref, alt = self._deleted_sequence_alleles(record, contig)
             symbolic = None
             is_tandem_repeat = False
         elif record.sequence:
@@ -158,30 +195,43 @@ class VcfLineBuilder:
             symbolic = allele_entry.allele
             pos = max(record.start - 1, 1)
             ref = normalise_reference(self.genome.fetch(contig, pos, pos))
-            alt = f'<{symbolic}>'
+            alt = ','.join([f'<{symbolic}>'] * alt_count)
             if allele_entry.end_is_pos:
                 info['END'] = pos
             else:
                 info['END'] = record.end
+            submitted_length = record.info.get('SUBMITTED_VARIANT_LENGTH')
             if allele_entry.is_reserved and not allele_entry.end_is_pos:
-                info['SVLEN'] = [record.end - record.start + 1]
+                info['SVLEN'] = [record.end - record.start + 1] * alt_count
+            elif allele_entry.is_reserved and submitted_length:
+                # An insertion's length can't come from its coordinates: the submitted length gives it (ticket 20,
+                # decided 2026-12-04), as dbVar does (VARIANT_ATTRIBUTE insertion_length).
+                info['SVLEN'] = [abs(submitted_length)] * alt_count
             else:
                 # VCF 4.4 requires SVLEN on symbolic alleles. It is missing for an insertion, whose length is unknown
                 # without its sequence, and for an allele the file defines, which has no length in VCF terms.
                 info['SVLEN'] = [None]
             imprecise = False
+            # VCF 4.4: CIPOS and CIEND hold one pair per ALT allele (Number=.).
             if ci_pos is not None:
-                info['CIPOS'] = ci_pos.vcf_values()
+                info['CIPOS'] = ci_pos.vcf_values() * alt_count
                 imprecise |= not ci_pos.is_zero()
             if ci_end is not None:
-                info['CIEND'] = ci_end.vcf_values()
+                info['CIEND'] = ci_end.vcf_values() * alt_count
                 imprecise |= not ci_end.is_zero()
             if imprecise:
                 info['IMPRECISE'] = True
             if allele_entry.needs_svclaim and 'SVCLAIM' not in record.info:
                 info['SVCLAIM'] = [allele_entry.svclaim or DEFAULT_SVCLAIM]
+            if record.allele_copy_numbers:
+                info['CN'] = list(record.allele_copy_numbers)
+            if record.allele_repeat_counts:
+                info['RUC'] = list(record.allele_repeat_counts)
+                if record.repeat_unit:
+                    # One repeat sequence per allele (no RN), so one unit per allele.
+                    info['RUS'] = [record.repeat_unit] * alt_count
             is_tandem_repeat = symbolic == TANDEM_REPEAT_ALLELE
-            if is_tandem_repeat and not any(key in record.info for key in ('RUS', 'RUL')):
+            if is_tandem_repeat and not any(key in record.info or key in info for key in ('RUS', 'RUL')):
                 raise RecordError('missing_repeat_unit',
                                   f'{record.accession}: <{symbolic}> needs RUS or RUL (VCF 4.4)')
         repeat_keys = sorted(set(record.info) & TANDEM_REPEAT_KEYS)
@@ -208,14 +258,44 @@ class VcfLineBuilder:
         if not self.samples and 'AF' not in info:
             # A VCF with no sample columns needs AF on every line for eva-sub-cli ('allele_frequency' evidence).
             # DGVa has no frequency for most variants: the value is written as missing ('.'), never invented.
-            info['AF'] = [None]
+            info['AF'] = [None] * alt_count
 
         try:
-            info_fields = self._format_info(info)
+            info_fields = self._format_info(info, alt_count)
             format_keys, sample_values = self._format_samples(record)
         except UnmappedValueError as error:
             raise RecordError('unmapped_value', f'{record.accession}: {error}') from error
-        return VcfLine(contig, pos, record.id, ref, alt, info_fields, format_keys, sample_values, symbolic)
+        return VcfLine(contig, pos, record.id, ref, alt, info_fields, format_keys, sample_values, symbolic,
+                       sequence_written_as)
+
+    def _verified_deleted_sequence(self, record, contig, allele_entry, alt_count, ci_pos, ci_end):
+        """True when the submitted sequence is the deleted bases, checked against the reference (decided 2026-12-04):
+        a deletion type (<DEL> and its subtypes), one ALT allele, a precise placement, and a sequence of A, C, G, T, N
+        equal to the reference from start to end. Every other submitted sequence goes to INFO SUBMITTED_SEQUENCE."""
+        sequence = record.submitted_sequence
+        if (not sequence or record.sequence or record.breakend is not None or alt_count != 1
+                or not allele_entry.allele or allele_entry.allele.split(':')[0] != 'DEL'):
+            return False
+        if (ci_pos and not ci_pos.is_zero()) or (ci_end and not ci_end.is_zero()):
+            return False
+        sequence = sequence.upper()
+        if not set(sequence) <= VALID_BASES or len(sequence) != record.end - record.start + 1:
+            return False
+        if record.start < 1 or record.end > contig.length:
+            return False
+        return normalise_reference(self.genome.fetch(contig, record.start, record.end)) == sequence
+
+    def _deleted_sequence_alleles(self, record, contig):
+        """REF is the padding base and the deleted bases, ALT the padding base (the following base at position 1)."""
+        deleted = normalise_reference(self.genome.fetch(contig, record.start, record.end))
+        if record.start > 1:
+            pos = record.start - 1
+            padding = normalise_reference(self.genome.fetch(contig, pos, pos))
+            return pos, padding + deleted, padding
+        if record.end + 1 > contig.length:
+            raise RecordError('outside_contig', f'{record.accession}: no base to pad the allele with')
+        padding = normalise_reference(self.genome.fetch(contig, record.end + 1, record.end + 1))
+        return 1, deleted + padding, padding
 
     def _breakend_alleles(self, record, contig):
         """REF is the base at the breakpoint; ALT is in breakend notation (VCF 4.4, section 5.4)."""
@@ -271,9 +351,9 @@ class VcfLineBuilder:
             raise RecordError('alt_equals_ref', f'{record.accession}: the sequence equals the reference')
         return pos, ref, alt
 
-    def _format_info(self, info):
+    def _format_info(self, info, alt_count=1):
         keys = sorted((self.key_table.get('INFO', key) for key in info), key=lambda vcf_key: vcf_key.order)
-        return [(vcf_key.key, vcf_key.format_value(info[vcf_key.key])) for vcf_key in keys]
+        return [(vcf_key.key, vcf_key.format_value(info[vcf_key.key], alt_count)) for vcf_key in keys]
 
     def _format_samples(self, record):
         unknown = set(record.samples) - set(self.samples)
@@ -302,6 +382,7 @@ class Statistics:
     written_by_type: Counter = field(default_factory=Counter)
     written_by_chromosome: Counter = field(default_factory=Counter)
     refused: Counter = field(default_factory=Counter)
+    submitted_sequences: Counter = field(default_factory=Counter)
     refused_examples: Dict[str, List[str]] = field(default_factory=lambda: defaultdict(list))
     max_examples: int = 10
 
@@ -310,6 +391,8 @@ class Statistics:
         return sum(self.written_by_kind.values())
 
     def add_written(self, record, line):
+        if line.submitted_sequence_written_as:
+            self.submitted_sequences[line.submitted_sequence_written_as] += 1
         self.written_by_kind[record.kind.value] += 1
         self.written_by_type[record.so_term] += 1
         self.written_by_chromosome[line.contig.vcf_name] += 1
@@ -323,7 +406,8 @@ class Statistics:
         """(category, value, count) rows, sorted, for a TSV report."""
         rows = []
         for category, counter in (('kind', self.written_by_kind), ('type', self.written_by_type),
-                                  ('chromosome', self.written_by_chromosome), ('refused', self.refused)):
+                                  ('chromosome', self.written_by_chromosome), ('refused', self.refused),
+                                  ('submitted_sequence', self.submitted_sequences)):
             rows.extend((category, value, count) for value, count in sorted(counter.items()))
         return rows
 
@@ -337,6 +421,50 @@ class Statistics:
                     handle.write(f'refused_example\t{reason}\t{example}\n')
 
 
+class HandlePool:
+    """Open append handles shared by many writers, at most max_open at once (least recently used closed first).
+
+    A study with thousands of per-sample VCFs (ticket 17) has one writer per file, each writing a temporary part per
+    contig; the pool keeps the number of open files under the system's limit. A closed part is reopened in append
+    mode when its writer needs it again.
+    """
+
+    def __init__(self, max_open=1):
+        if max_open < 1:
+            raise ValueError('max_open must be at least 1')
+        self.max_open = max_open
+        self._handles: 'OrderedDict[str, object]' = OrderedDict()
+        self.reopened = 0
+        self._opened_once = set()
+
+    def get(self, path):
+        handle = self._handles.get(path)
+        if handle is not None:
+            self._handles.move_to_end(path)
+            return handle
+        while len(self._handles) >= self.max_open:
+            _, oldest = self._handles.popitem(last=False)
+            oldest.close()
+        if path in self._opened_once:
+            self.reopened += 1
+        self._opened_once.add(path)
+        handle = self._handles[path] = open(path, 'a')
+        return handle
+
+    def close(self, path):
+        handle = self._handles.pop(path, None)
+        if handle is not None:
+            handle.close()
+
+    @classmethod
+    def for_system(cls, reserve=64, cap=4096):
+        """A pool sized from the soft limit on open files, keeping `reserve` for everything else."""
+        soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft == resource.RLIM_INFINITY:
+            soft = cap + reserve
+        return cls(max(1, min(cap, soft - reserve)))
+
+
 @dataclass
 class _ContigPart:
     path: str
@@ -348,7 +476,7 @@ class StudyVcfWriter:
     """Writes one VCF (one study and assembly) from a stream of records. Use as a context manager."""
 
     def __init__(self, output_path, builder: VcfLineBuilder, reference_name=None,
-                 meta_lines: Sequence[Tuple[str, str]] = (), source='dgva-extraction'):
+                 meta_lines: Sequence[Tuple[str, str]] = (), source='dgva-extraction', handle_pool=None):
         self.output_path = output_path
         self.builder = builder
         self.reference_name = reference_name
@@ -359,7 +487,7 @@ class StudyVcfWriter:
         self._parts: Dict[str, _ContigPart] = {}
         self._contigs: Dict[str, Contig] = {}
         self._current: Optional[str] = None
-        self._handle = None
+        self._pool = handle_pool or HandlePool(1)
         self._buffer: List[Tuple[tuple, str]] = []
         self._last_input: Optional[Tuple[str, int]] = None  # (database chromosome name, start) of the last record
         self._used_alleles = set()
@@ -408,14 +536,13 @@ class StudyVcfWriter:
 
     def _switch_contig(self, contig: Contig):
         self._flush()
-        if self._handle is not None:
-            self._handle.close()
+        if self._current is not None:
+            self._pool.close(self._parts[self._current].path)
         name = contig.vcf_name
         if name not in self._parts:
             self._parts[name] = _ContigPart(os.path.join(self._directory, f'{len(self._parts):08d}.part'),
                                             contig.order)
             self._contigs[name] = contig
-        self._handle = open(self._parts[name].path, 'a')
         self._current = name
 
     def _flush(self, before=None):
@@ -425,13 +552,16 @@ class StudyVcfWriter:
         self._buffer.sort()
         part = self._parts[self._current]
         kept = []
+        handle = None
         for key, text in self._buffer:
             if before is not None and key[0] >= before:
                 kept.append((key, text))
                 continue
             if part.last_key is not None and key <= part.last_key:
                 raise OrderError(f'Duplicate or out-of-order record {key[1]} at {self._current}:{key[0]}')
-            self._handle.write(text + '\n')
+            if handle is None:
+                handle = self._pool.get(part.path)
+            handle.write(text + '\n')
             part.last_key = key
         self._buffer = kept
 
@@ -457,9 +587,7 @@ class StudyVcfWriter:
         if self._finished:
             return self.statistics
         self._flush()
-        if self._handle is not None:
-            self._handle.close()
-            self._handle = None
+        self._close_parts()
         try:
             if self.statistics.refused and not allow_refused:
                 raise StudyFailedError(self.statistics)
@@ -475,10 +603,12 @@ class StudyVcfWriter:
             shutil.rmtree(self._directory, ignore_errors=True)
         return self.statistics
 
+    def _close_parts(self):
+        for part in self._parts.values():
+            self._pool.close(part.path)
+
     def abort(self):
-        if self._handle is not None:
-            self._handle.close()
-            self._handle = None
+        self._close_parts()
         self._finished = True
         shutil.rmtree(self._directory, ignore_errors=True)
 

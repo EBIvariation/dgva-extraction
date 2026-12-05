@@ -16,6 +16,8 @@ def reasons_in_code():
         source = package_text(name)
         reasons |= set(re.findall(r"RecordError\('([a-z_]+)'", source))
         reasons |= set(re.findall(r"_side\([^)]*?'([a-z_]+)',", source))
+    # Refusals decided outside the writer (ticket 17): {SomeError: 'reason'} in cli.py.
+    reasons |= set(re.findall(r"[A-Za-z]+Error: '([a-z_]+)'", package_text('cli.py')))
     side_list_sql = package_text('sql', 'study_side_list.sql')
     reasons |= {match for pair in re.findall(r"THEN '([a-z_]+)'|ELSE '([a-z_]+)'", side_list_sql)
                 for match in pair if match}
@@ -25,7 +27,8 @@ def reasons_in_code():
 def test_code_reasons_are_found():
     # Guard against the patterns above silently matching nothing.
     reasons = reasons_in_code()
-    assert {'no_symbolic_allele', 'unknown_type', 'no_start', 'duplicate_placement', 'withdrawn'} <= reasons
+    assert {'no_symbolic_allele', 'unknown_type', 'no_start', 'duplicate_placement', 'withdrawn',
+            'invalid_genotype', 'invalid_copy_number'} <= reasons
 
 
 def test_every_reason_is_in_the_edge_case_list():

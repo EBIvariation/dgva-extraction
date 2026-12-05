@@ -152,6 +152,19 @@ class Genome:
                 return Contig(candidate, self.fasta.length(candidate), self._order[candidate])
         return None
 
+    ORGANELLE_LOCATIONS = frozenset({'Mitochondrion', 'Chloroplast', 'Plastid', 'Apicoplast', 'Kinetoplast'})
+
+    def is_organelle(self, contig):
+        """Whether the contig is an organelle genome (haploid), from the assembly report's
+        Assigned-Molecule-Location/Type. The VCF names contigs by accession, so the name alone doesn't say."""
+        if not hasattr(self, '_organelles'):
+            self._organelles = set()
+            for row in self._report_rows:
+                if row.get('Assigned-Molecule-Location/Type') in self.ORGANELLE_LOCATIONS:
+                    self._organelles.update(alias for column in self.REPORT_ALIAS_COLUMNS
+                                            for alias in [row.get(column)] if alias and alias != 'na')
+        return contig.vcf_name in self._organelles
+
     def fetch(self, contig, start, end):
         return self.fasta.fetch(contig.vcf_name, start, end)
 

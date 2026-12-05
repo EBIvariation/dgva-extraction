@@ -11,90 +11,11 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Tuple
 
-# Prefix of a merged experiment description's ID, per experiment type (ticket 10, point 5).
-DESCRIPTION_PREFIXES = {'Discovery': 'D', 'Validation': 'V', 'Genotyping': 'G'}
-DESCRIPTION_PARTS = ('method_type', 'analysis_type', 'detection_method', 'platform_name')
-# Experiment types whose calls make calls analyses (validation experiments validate calls found by others).
-CALLING_TYPES = ('Discovery', 'Genotyping')
+from dgva_extraction.experiments import CALLING_TYPES, DESCRIPTION_PARTS, DESCRIPTION_PREFIXES, Descriptions, \
+    Experiment  # noqa: F401 (re-exported: the checks and their tests use them from here)
+
 # Submitted variants counted in sprint 2 (ticket 6), to check list-studies against.
 SPRINT2_SUBMITTED_VARIANTS = 44156767
-
-
-@dataclass
-class Experiment:
-    experiment_id: int
-    study: str
-    submitter_id: int
-    experiment_type: str
-    has_calls: bool
-    parts: Dict[str, set] = field(default_factory=lambda: {part: set() for part in DESCRIPTION_PARTS})
-
-    @property
-    def signature(self):
-        return (self.experiment_type,) + tuple(tuple(sorted(self.parts[part])) for part in DESCRIPTION_PARTS)
-
-
-@dataclass
-class Descriptions:
-    """Experiments merged per study when their whole description is identical (ticket 10, point 5).
-
-    Each description gets an ID per study and experiment type, in the order of the lowest submitter experiment ID it
-    covers: D1, D2... for discovery, V1... for validation, G1... for genotyping.
-    """
-    experiments: Dict[int, Experiment]
-    description_of: Dict[int, str]
-
-    @classmethod
-    def from_rows(cls, rows: Iterable[dict]):
-        experiments: Dict[int, Experiment] = {}
-        for row in rows:
-            experiment = experiments.get(row['experiment_id'])
-            if experiment is None:
-                experiment = experiments[row['experiment_id']] = Experiment(
-                    row['experiment_id'], row['study_accession'], row['submitter_experiment_id'],
-                    row['experiment_type'], bool(row['has_calls']))
-            for part in DESCRIPTION_PARTS:
-                if row[part] is not None:
-                    experiment.parts[part].add(row[part])
-        description_of = {}
-        by_study_type = defaultdict(list)
-        for experiment in experiments.values():
-            by_study_type[(experiment.study, experiment.experiment_type)].append(experiment)
-        for (study, experiment_type), group in by_study_type.items():
-            signatures = {}
-            for experiment in sorted(group, key=lambda item: (item.submitter_id, item.experiment_id)):
-                if experiment.signature not in signatures:
-                    prefix = DESCRIPTION_PREFIXES.get(experiment_type, 'X')
-                    signatures[experiment.signature] = f'{prefix}{len(signatures) + 1}'
-                description_of[experiment.experiment_id] = signatures[experiment.signature]
-        return cls(experiments, description_of)
-
-    def rows(self):
-        for experiment in sorted(self.experiments.values(), key=lambda item: (item.study, item.experiment_type,
-                                                                             item.submitter_id)):
-            yield {
-                'study_accession': experiment.study, 'experiment_type': experiment.experiment_type,
-                'description_id': self.description_of[experiment.experiment_id],
-                'submitter_experiment_id': experiment.submitter_id, 'experiment_id': experiment.experiment_id,
-                'has_calls': int(experiment.has_calls),
-                **{part: '; '.join(sorted(experiment.parts[part])) for part in DESCRIPTION_PARTS},
-            }
-
-    def studies(self):
-        return sorted({experiment.study for experiment in self.experiments.values()})
-
-    def summary(self):
-        lines = []
-        for experiment_type in sorted({item.experiment_type for item in self.experiments.values()}):
-            group = [item for item in self.experiments.values() if item.experiment_type == experiment_type]
-            per_study = defaultdict(set)
-            for item in group:
-                per_study[item.study].add(self.description_of[item.experiment_id])
-            several = sum(1 for descriptions in per_study.values() if len(descriptions) > 1)
-            lines.append(f'- {experiment_type}: {len(group)} experiments ({sum(item.has_calls for item in group)} '
-                         f'with calls) in {len(per_study)} studies; {sum(len(v) for v in per_study.values())} '
-                         f'merged descriptions; {several} studies with more than one.')
-        return lines
 
 
 def calls_analyses(rows: Iterable[dict], descriptions: Descriptions) -> Dict[Tuple[str, str, str], int]:
@@ -185,3 +106,134 @@ def validation_summary(rows: Iterable[dict], descriptions: Descriptions, max_exa
                                          for description, values in sorted(per_description.items())),
                 'several_descriptions': int(several), 'mixed_results': int(mixed)})
     return summary
+
+
+
+def samples_summary(rows: List[dict], copy_number_rows: List[dict] = ()):
+    """Ticket 17: rows of the "samples" step (check_samples_per_study.sql, plus the per-sample VCFs per analysis)."""
+    def number(row, column):
+        return int(row.get(column) or 0)
+
+    def total(column):
+        return sum(number(row, column) for row in rows)
+
+    with_files = [row for row in rows if row.get('vcfs_per_calls_analysis')]
+    per_sample = [row for row in with_files if number(row, 'calls_with_sample') or
+                  number(row, 'calls_with_sampleset_only')]
+    largest = sorted(per_sample, key=lambda row: -number(row, 'vcfs_per_calls_analysis'))[:5]
+    largest_text = ', '.join(f'{row["study_accession"]} ({row["vcfs_per_calls_analysis"]})' for row in largest)
+    several = [row for row in rows if number(row, 'calls_with_several_samples')]
+    max_samples = max((number(row, 'max_samples_per_call') for row in rows), default=0)
+    problems = '; '.join(row['sample_problem'] for row in rows if row.get('sample_problem')) or 'none'
+    def copy_number_line(kind, title):
+        kind_rows = [row for row in copy_number_rows if row.get('copy_number_kind', 'not_a_number') == kind]
+        studies = sorted({row['study_accession'] for row in kind_rows})
+        examples = ', '.join(f'{row["copy_number"]!r} ({row["calls"]})' for row in
+                             sorted(kind_rows, key=lambda row: -int(row['calls']))[:8])
+        return (f'{title}: {sum(int(row["calls"]) for row in kind_rows)} calls in {len(studies)} studies '
+                f'({", ".join(studies[:10]) or "none"}); most common: {examples or "none"}.')
+    return [
+        f'- {len(rows)} studies with calls; {total("calls")} calls: {total("calls_with_sample")} with a sample, '
+        f'{total("calls_with_sampleset_only")} with a sampleset only, {total("calls_with_both")} with both, '
+        f'{total("calls_with_neither")} with neither.',
+        f'- {len(per_sample)} studies get per-sample VCFs: '
+        f'{sum(number(row, "vcfs_per_calls_analysis") for row in per_sample)} per-sample VCFs per calls analysis '
+        f'in all; the others keep one calls VCF with AF.',
+        f'- Most per-sample VCFs per calls analysis: {largest_text or "none"}.',
+        f'- **Calls with several samples:** {total("calls_with_several_samples")} in {len(several)} studies '
+        f'(at most {max_samples} samples on one call).',
+        f'- Calls with several samplesets: {total("calls_with_several_samplesets")}; with several zygosities: '
+        f'{total("calls_with_several_zygosities")}; with several copy numbers: '
+        f'{total("calls_with_several_copy_numbers")} (the reader fails a call whose values disagree).',
+        f'- Calls with a zygosity: {total("calls_with_zygosity")}; with a copy number: '
+        f'{total("calls_with_copy_number")}.',
+        f'- **Studies whose samples fail (name clash, unnamed link):** {problems}.',
+        copy_number_line('allele_specific', '- Allele-specific copy numbers (one value per copy, written as <CNV> '
+                                            'alleles, VCF 4.4 section 5.6)'),
+        copy_number_line('not_a_number', '- **Copy numbers that are not a number** (the study fails until decided)'),
+    ]
+
+
+# Ticket 18, step "gaps". Columns of gap_fields_per_study.tsv, and for each counted field the gap table's row count in
+# reference/dgva-oracle-schema.md (planning repository): whole tables, so placement fields include the remapped
+# placements, which dgva-extraction does not write.
+GAP_COLUMNS = (
+    'study_accession', 'submitted_placements', 'placements_with_hgvs', 'placements_with_rank',
+    'placements_with_cytoband', 'placements_with_alt_status', 'placements_with_mutation_order', 'calls',
+    'calls_with_sequence', 'calls_with_repeat_count', 'calls_with_mutation_order_in_a_region',
+    'calls_with_allele_frequency', 'calls_with_disagreeing_allele_frequencies', 'regions',
+    'regions_with_repeat_counts', 'regions_with_repeat_motif', 'variants_with_different_submitted_type',
+)
+GAP_TABLE_COUNTS = {
+    'placements_with_hgvs': ('VARIANT_PLACEMENT_HGVS', 50717766),
+    'placements_with_rank': ('VAR_PLAC_PLACEMENT_RANK', 52007731),
+    'placements_with_cytoband': ('VARIANT_PLACEMENT_CYTOBAND', 1088),
+    'placements_with_alt_status': ('VARIANT_PLACEMENT_ALT_STATUS', 10048),
+    'placements_with_mutation_order': ('VAR_PLAC_MUTATION_ORDER', 369),
+    'calls_with_sequence': ('VARIANT_CALL_SEQUENCE', 10562767),
+    'calls_with_repeat_count': ('VAR_CALL_REPEAT_COUNT', 4394628),
+    'calls_with_mutation_order_in_a_region': ('LINKED_VARIANT_MUTATION_ORDER', 15110),
+    'calls_with_allele_frequency': ('ALLELE_FREQUENCY', 137089),
+    'regions_with_repeat_counts': ('VAR_REG_REPEAT_COUNTS', 1328521),
+    'regions_with_repeat_motif': ('VAR_REG_REPEAT_MOTIF', 1328521),
+}
+
+
+def gaps_summary(rows: List[dict]):
+    """Ticket 18: totals per gap field, the studies that carry it, and the gap table's count for comparison."""
+    def number(row, column):
+        return int(row.get(column) or 0)
+
+    lines = [f'- {len(rows)} studies; {sum(number(row, "submitted_placements") for row in rows)} submitted '
+             f'placements, {sum(number(row, "calls") for row in rows)} calls, '
+             f'{sum(number(row, "regions") for row in rows)} regions (withdrawn variants left out).',
+             '- Gap-table counts are whole tables: placement fields include remapped placements, sequences include '
+             'empty ones, and ALLELE_FREQUENCY counts duplicate rows.', '',
+             '| Field | Total | Studies | Gap table | Gap-table count |', '|---|---|---|---|---|']
+    for column in GAP_COLUMNS[1:]:
+        if column in ('submitted_placements', 'calls', 'regions'):
+            continue
+        carrying = sorted((row for row in rows if number(row, column)), key=lambda row: -number(row, column))
+        studies = ', '.join(f'{row["study_accession"]} ({number(row, column)})' for row in carrying[:5])
+        if len(carrying) > 5:
+            studies += f' and {len(carrying) - 5} more'
+        table, count = GAP_TABLE_COUNTS.get(column, ('', ''))
+        lines.append(f'| `{column}` | {sum(number(row, column) for row in rows)} | {studies or "none"} | '
+                     f'{table} | {count} |')
+    return lines
+
+
+# Ticket 20, step "annotations". Columns of annotations_per_study.tsv: the variant annotations.
+ANNOTATION_COLUMNS = (
+    'study_accession', 'calls', 'regions', 'variants_with_submitter_id', 'variants_with_description',
+    'variants_with_disagreeing_descriptions', 'variants_with_submitted_length', 'variants_with_log2_ratio',
+    'variants_with_support_count', 'variants_with_low_quality', 'variants_with_disagreeing_attributes',
+    'variants_with_other_attributes', 'calls_with_clinical_significance', 'calls_with_origin', 'calls_somatic',
+    'calls_with_phenotype', 'phenotype_links', 'calls_with_phenotype_description', 'calls_with_external_links',
+    'external_links', 'invalid_external_links', 'calls_with_sequence_links', 'sequence_links',
+    'invalid_sequence_links', 'calls_with_breakpoint_order', 'calls_with_allele_count', 'calls_with_allele_number',
+    'calls_with_disagreeing_allele_counts',
+)
+# Fields that fail the study in the reader when non-zero.
+ANNOTATION_FAILING = ('variants_with_disagreeing_descriptions', 'variants_with_disagreeing_attributes',
+               'calls_with_disagreeing_allele_counts')
+
+
+def annotations_summary(rows: List[dict]):
+    """Ticket 20: totals per variant annotation, and the studies that carry it."""
+    def number(row, column):
+        return int(row.get(column) or 0)
+
+    lines = [f'- {len(rows)} studies; {sum(number(row, "calls") for row in rows)} calls, '
+             f'{sum(number(row, "regions") for row in rows)} regions (withdrawn variants left out).',
+             f'- Fields that fail a study when non-zero: {", ".join(f"`{column}`" for column in ANNOTATION_FAILING)}.',
+             '- `variants_with_other_attributes`: attributes other than the four the reader writes (none on '
+             '2026-12-04); not read, so lost if non-zero.', '',
+             '| Field | Total | Studies |', '|---|---|---|']
+    for column in ANNOTATION_COLUMNS[3:]:
+        carrying = sorted((row for row in rows if number(row, column)), key=lambda row: -number(row, column))
+        studies = ', '.join(f'{row["study_accession"]} ({number(row, column)})' for row in carrying[:5])
+        if len(carrying) > 5:
+            studies += f' and {len(carrying) - 5} more'
+        lines.append(f'| `{column}` | {sum(number(row, column) for row in rows)} | {studies or "none"} |')
+    return lines

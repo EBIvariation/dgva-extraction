@@ -16,14 +16,23 @@ It applies the rules written down in sprints 1 and 2 (reference/dgva-oracle-sche
   <accession>_2, _3..., and every record carries EVENT=<accession>. A translocation given as its two breakpoints
   becomes a breakend pair, a complex rearrangement one single breakend per breakpoint, and an inversion or CNV given
   as its two breakpoints one record from the first to the second.
+- experiments (ticket 16): each call carries its merged experiment description, which decides its calls analysis
+  and VCF, and its validations as VALIDATION_RESULT=<description ID>:<result>. A call with no experiment, several,
+  one that isn't discovery or genotyping, or a validation by an experiment outside the study fails the study.
+- samples (ticket 17): each call carries its samples' and samplesets' submitter IDs, its zygosity and its copy
+  number; the study's sample list (study_samples) and the assembly's taxonomy are read first. dgva_extraction.samples
+  decides the per-sample VCFs.
 """
 import heapq
 import itertools
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, Iterator, List, Optional
 
+from dgva_extraction.experiments import CALLING_TYPES, Descriptions, description_sort_key
 from dgva_extraction.keys import SymbolicAlleles
+from dgva_extraction.samples import StudySamples
 from dgva_extraction.record import Breakend, BreakendSide, ConfidenceInterval, RecordKind, VariantRecord, \
     is_so_id, normalise_so_term
 
@@ -38,8 +47,31 @@ PLACEMENT_COLUMNS = (
     'accession', 'region_or_call', 'so_term', 'so_id', 'exchange_type', 'in_type_table', 'assertion_method',
     'assembly_known', 'placement_method', 'has_remap_score', 'chromosome', 'start_pos', 'stop_pos',
     'outer_start_pos', 'inner_start_pos', 'inner_stop_pos', 'outer_stop_pos', 'ci_start_minus', 'ci_start_plus',
-    'ci_stop_minus', 'ci_stop_plus', 'ciposleft', 'ciposright', 'ciendleft', 'ciendright',
+    'ci_stop_minus', 'ci_stop_plus', 'ciposleft', 'ciposright', 'ciendleft', 'ciendright', 'sample_links',
+    'sample_name', 'sampleset_links', 'sampleset_name', 'zygosity', 'zygosity_max', 'copy_number', 'copy_number_max',
+    'submitted_type', 'hgvs_name', 'placement_rank', 'cytoband', 'alt_status', 'placement_mutation_order',
+    'call_sequence', 'call_repeat_count', 'region_repeat_counts', 'region_repeat_motif',
+    'region_reference_repeat_count', 'region_reference_repeat_count_max',
+    'submitter_variant_id', 'variant_description', 'variant_description_max', 'clinical_significance',
+    'variant_origin', 'phenotype_description', 'submitted_length', 'submitted_length_max', 'log2_ratio',
+    'log2_ratio_max', 'support_count', 'support_count_max', 'low_quality',
 )
+# nstd128's call repeat counts carry their unit: '[AAAC]10', '[AAAAAC]0.5' (ticket 18). One call per region is the
+# reference count, marked '[ATT]8 (ref)': as in the submitter's lobSTR VCFs, it is not an ALT allele (2026-12-04).
+CALL_REPEAT_COUNT = re.compile(r'\[([A-Za-z]+)\](\d+(?:\.\d+)?)( \(ref\))?')
+REPEAT_COUNT = re.compile(r'\d+(?:\.\d+)?')
+HGVS_NOT_GIVEN = 'NOT_GIVEN'
+# Ticket 20: one INFO key per supporting sequence type (VAR_CALL_SUPPORT_EXT_LINK.SEQUENCE_TYPE). Another type fails the
+# study.
+SEQUENCE_LINK_KEYS = {
+    'evidence_seq': 'EVIDENCE_SEQUENCE_LINKS',
+    'support_seq': 'SUPPORTING_SEQUENCE_LINKS',
+    'variant_seq': 'VARIANT_SEQUENCE_LINKS',
+    '5_inner_flank': 'INNER_FLANK_5_PRIME_LINKS',
+    '3_inner_flank': 'INNER_FLANK_3_PRIME_LINKS',
+}
+SOMATIC_ORIGIN = 'somatic'
+INTEGER = re.compile(r'[+-]?\d+(?:\.0+)?')
 
 
 # Ticket 10, point 4: the types whose several placements are breakpoints rather than alternative locations.
@@ -117,6 +149,12 @@ class PlacementPlan:
     breakend: Optional[Breakend] = None
     end: Optional[int] = None
     merged_into: Optional[int] = None
+
+
+def _repeat_number(text):
+    """'10' gives 10 and '0.5' gives 0.5 (RUC is a Float: nstd128 has partial units)."""
+    value = float(text)
+    return int(value) if value.is_integer() else value
 
 
 def chromosome_sort_key(name):
@@ -249,13 +287,45 @@ class StudyReader:
     side_list: List[SideListEntry] = field(default_factory=list)
     counts: Counter = field(default_factory=Counter)
     plans: Dict[int, PlacementPlan] = field(default_factory=dict)
+    descriptions: Optional[Descriptions] = None
+    study_samples: Optional[StudySamples] = None
+    taxonomy_id: Optional[int] = None
+    # accession -> {'sample': [names], 'sampleset': [names]}, for the calls with several of either (few).
+    multi_links: Dict[str, Dict[str, List[Optional[str]]]] = field(default_factory=dict)
+    # accession -> the distinct allele frequencies of the call (ALLELE_FREQUENCY, ticket 18); more than one fails it.
+    allele_frequencies: Dict[str, List[float]] = field(default_factory=dict)
+    # Ticket 20, accession -> values, from the per-study queries: phenotype links ('HP:0001250'), INFO key -> links
+    # ('ClinVar:SCV000045941'), and 'AC'/'AN' -> distinct values (more than one fails the call).
+    phenotypes: Dict[str, List[str]] = field(default_factory=dict)
+    links: Dict[str, Dict[str, List[str]]] = field(default_factory=dict)
+    allele_counts: Dict[str, Dict[str, List[int]]] = field(default_factory=dict)
+    # accession -> {parent region: order} from LINKED_VAR_BREAKPOINT_ORDER, without the orders that carry no
+    # information (study_breakpoint_orders.sql); merged into MUTATION_ORDER.
+    breakpoint_orders: Dict[str, Dict[str, int]] = field(default_factory=dict)
 
     @property
     def binds(self):
         return {'study': self.study, 'assembly': self.assembly}
 
     def records(self) -> Iterator[VariantRecord]:
-        """Records in database order (chromosome name, start, accession), translocation regions merged in."""
+        """Records in database order (chromosome name, start, accession), translocation regions merged in.
+
+        The study's experiment descriptions are read first: self.descriptions is set when this returns.
+        """
+        self.descriptions = Descriptions.from_rows(self.database.stream('study_experiments', {'study': self.study}))
+        self.study_samples = StudySamples.from_rows(self.study,
+                                                    self.database.stream('study_call_samples', {'study': self.study}))
+        taxonomy = [row['assembly_taxonomy_id'] for row in
+                    self.database.stream('assembly_taxonomy', {'assembly': self.assembly})]
+        self.taxonomy_id = int(taxonomy[0]) if taxonomy and taxonomy[0] is not None else None
+        self.multi_links = {}
+        for row in self.database.stream('study_multi_link_calls', {'study': self.study}):
+            links = self.multi_links.setdefault(row['accession'], {'sample': [], 'sampleset': []})
+            links[row['link_type']].append(row['name'])
+        self.allele_frequencies = {}
+        for row in self.database.stream('study_allele_frequencies', {'study': self.study}):
+            self.allele_frequencies.setdefault(row['accession'], []).append(row['allele_frequency'])
+        self._read_annotations()
         self.plans = plan_multi_placements(self.database.stream('multi_placement_variants', self.binds),
                                            self.alleles, self.counts)
         placements = self._placement_records(self.database.stream('study_records', self.binds))
@@ -354,17 +424,313 @@ class StudyReader:
 
         ci_pos, ci_end = self._confidence_intervals(accession, row)
         parents = self._parents(accession, group)
-        info = {}
+        info = self._gap_info(accession, row, group, parents)
+        info.update(self._annotation_info(accession, kind, row, group, parents))
+        repeat_unit, repeat_counts, reference_count = self._repeats(accession, row)
+        if reference_count is not None:
+            if kind == RecordKind.CALL.value:
+                self._side(accession, kind, 'reference_allele_call', placement_id,
+                           f'reference repeat count {reference_count} of region(s) {", ".join(parents) or "none"}')
+                return None
+            if not repeat_counts:
+                self._side(accession, kind, 'reference_allele_only', placement_id,
+                           f'the only repeat count, {reference_count}, is the reference one')
+                return None
+            info['REFERENCE_REPEAT_COUNT'] = reference_count
+        experiment_description = None
         if kind == RecordKind.REGION.value:
             info['REGION_ASSERTION_METHOD'] = row['assertion_method']
+        else:
+            experiment_description = self._call_experiment_description(accession, group)
+            validations = self._validation_results(accession, group)
+            if validations:
+                info['VALIDATION_RESULT'] = validations
+            call_samples = self._links(accession, row, 'sample')
+            call_samplesets = self._links(accession, row, 'sampleset')
+            self._count_links(call_samples, call_samplesets)
+            for column, plural in (('zygosity', 'zygosities'), ('copy_number', 'copy numbers')):
+                if row[column] != row[f'{column}_max']:
+                    raise ExtractionError(f'{accession}: several {plural} that disagree: '
+                                          f'{row[column]!r} and {row[column + "_max"]!r}')
         return VariantRecord(
             accession=accession, kind=kind, so_term=row['so_term'], so_id=self._so_id(row),
             chromosome=row['chromosome'], start=int(start), end=int(end),
             outer_start=_as_int(row['outer_start_pos']), inner_start=_as_int(row['inner_start_pos']),
             inner_end=_as_int(row['inner_stop_pos']), outer_end=_as_int(row['outer_stop_pos']),
             ci_pos=ci_pos, ci_end=ci_end, parents=parents, placement_method=row['placement_method'],
-            placement_id=placement_id, info=info,
+            placement_id=placement_id, info=info, experiment_description=experiment_description,
+            submitted_sequence=row['call_sequence'] or None, repeat_unit=repeat_unit,
+            allele_repeat_counts=repeat_counts,
+            **({} if kind == RecordKind.REGION.value else {
+                'call_samples': call_samples, 'call_samplesets': call_samplesets,
+                'zygosity': row['zygosity'], 'copy_number': row['copy_number']}),
         )
+
+    # --- Variant annotations (ticket 20) ---
+
+    def _read_annotations(self):
+        """The multi-valued and unindexed annotations (phenotype links, external and sequence links, AC/AN), read
+        once per study and merged by accession."""
+        self.phenotypes = {}
+        for row in self.database.stream('study_phenotypes', {'study': self.study}):
+            self.phenotypes.setdefault(row['accession'], []).append(
+                _database_reference(row['database_name'], row['database_id']))
+        self.links = {}
+        for row in self.database.stream('study_external_links', {'study': self.study}):
+            self._add_link(row, 'EXTERNAL_LINKS')
+        for row in self.database.stream('study_sequence_links', {'study': self.study}):
+            sequence_type = (row['sequence_type'] or '').strip()
+            if sequence_type not in SEQUENCE_LINK_KEYS:
+                raise ExtractionError(f'{row["accession"]}: supporting sequence type {sequence_type!r} has no INFO key')
+            self._add_link(row, SEQUENCE_LINK_KEYS[sequence_type])
+        self.allele_counts = {}
+        for row in self.database.stream('study_allele_counts', {'study': self.study}):
+            self.allele_counts.setdefault(row['accession'], {}).setdefault(row['key_name'], []).append(
+                int(row['value']))
+        self.breakpoint_orders = self._informative_breakpoint_orders(
+            list(self.database.stream('study_breakpoint_orders', {'study': self.study})))
+
+    def _informative_breakpoint_orders(self, rows):
+        """The order of each call within its parent region, written in MUTATION_ORDER (decided 2026-12-05), except
+        where it carries no information: in a region with a single call (nstd115), and in a study where every order is
+        the trailing number of the call's submitter ID ('variant_call_97' -> 97: estd212, estd216, estd206)."""
+        if rows and all(_trailing_number(row['submitter_variant_id']) == int(row['breakpoint_order']) for row in rows):
+            self.counts['breakpoint_order_left_out_submitter_id_number'] += len(rows)
+            return {}
+        orders = {}
+        for row in rows:
+            if int(row['calls_in_region']) == 1:
+                self.counts['breakpoint_order_left_out_single_call_region'] += 1
+                continue
+            orders.setdefault(row['accession'], {})[row['parent_accession']] = int(row['breakpoint_order'])
+        return orders
+
+    def _add_link(self, row, key):
+        values = self.links.setdefault(row['accession'], {}).setdefault(key, [])
+        values.append(_database_reference(row['database_name'], row['database_id']))
+        if row['invalid']:
+            # Written all the same (decided 2026-12-04); counted for docs/edge-cases.md.
+            self.counts[f'invalid_{key.lower()}'] += 1
+
+    def _annotation_info(self, accession, kind, row, group, parents):
+        """INFO values of the variant annotations: submitter ID, description, attributes, and on calls clinical
+        significance, origin, phenotypes, links, AC/AN and the breakpoint order within each parent region."""
+        info = {}
+        if row['submitter_variant_id'] and str(row['submitter_variant_id']).strip():
+            info['SUBMITTER_VARIANT_ID'] = str(row['submitter_variant_id']).strip()
+        description = _single(accession, 'descriptions', row['variant_description'], row['variant_description_max'])
+        if description and description.strip():
+            info['DESCRIPTION'] = description.strip()
+        length = _single(accession, 'submitted lengths', row['submitted_length'], row['submitted_length_max'])
+        if length is not None:
+            text = str(length).strip()
+            if not INTEGER.fullmatch(text):
+                raise ExtractionError(f'{accession}: submitted length (insertion_length) {text!r} is not an integer')
+            info['SUBMITTED_VARIANT_LENGTH'] = int(float(text))
+        log2 = _single(accession, 'log2 values', row['log2_ratio'], row['log2_ratio_max'])
+        if log2 is not None:
+            try:
+                info['LOG2_RATIO'] = float(str(log2).strip())
+            except ValueError:
+                raise ExtractionError(f'{accession}: log2_value {log2!r} is not a number') from None
+        support = _single(accession, 'support counts', row['support_count'], row['support_count_max'])
+        if support is not None:
+            text = str(support).strip()
+            if not INTEGER.fullmatch(text):
+                raise ExtractionError(f'{accession}: support_count {text!r} is not an integer')
+            info['SUPPORT_COUNT'] = int(float(text))
+        if row['low_quality'] is not None:
+            if str(row['low_quality']).strip() != '1':
+                raise ExtractionError(f'{accession}: is_low_quality {row["low_quality"]!r} is not 1')
+            info['LOW_QUALITY'] = True
+        if kind == RecordKind.REGION.value:
+            return info
+        if row['clinical_significance']:
+            # ClinVar style (decided 2026-12-04): 'Likely pathogenic' -> 'Likely_pathogenic'.
+            info['CLNSIG'] = ['_'.join(row['clinical_significance'].split())]
+        if row['variant_origin']:
+            origin = row['variant_origin'].strip()
+            info['VARIANT_ORIGIN'] = origin
+            if origin.lower() == SOMATIC_ORIGIN:
+                info['SOMATIC'] = True
+        if accession in self.phenotypes:
+            info['PHENOTYPE'] = self.phenotypes[accession]
+        if row['phenotype_description'] and row['phenotype_description'].strip():
+            info['PHENOTYPE_DESCRIPTION'] = row['phenotype_description'].strip()
+        info.update(self.links.get(accession, {}))
+        for key, values in self.allele_counts.get(accession, {}).items():
+            if len(values) > 1:
+                raise ExtractionError(f'{accession}: several {key} values that disagree: {sorted(values)}')
+            info[key] = [values[0]] if key == 'AC' else values[0]
+        return info
+
+    # --- Gap fields (ticket 18) ---
+
+    def _gap_info(self, accession, row, group, parents):
+        """INFO values from the tables the GVF lacks: HGVS, placement rank, cytoband, alt status, mutation order,
+        submitted type and allele frequency."""
+        info = {}
+        # 7.9 M rows of VARIANT_PLACEMENT_HGVS hold the placeholder 'NOT_GIVEN' (all of nstd128's regions).
+        if row['hgvs_name'] and row['hgvs_name'].strip() != HGVS_NOT_GIVEN:
+            info['HGVS'] = [row['hgvs_name']]
+        if row['placement_rank']:
+            info['PLACEMENT_RANK'] = row['placement_rank']
+        if row['cytoband']:
+            info['CYTOBAND'] = row['cytoband']
+        if row['alt_status']:
+            info['PLACEMENT_ALT_STATUS'] = row['alt_status']
+        mutation_order = self._mutation_order(accession, row, group, parents)
+        if mutation_order:
+            info['MUTATION_ORDER'] = mutation_order
+        submitted = row['submitted_type']
+        if submitted and normalise_so_term(submitted) != normalise_so_term(row['exchange_type']):
+            info['SUBMITTED_VARIANT_TYPE'] = submitted.strip()
+            self.counts['submitted_type_differs'] += 1
+        frequencies = self.allele_frequencies.get(accession)
+        if frequencies:
+            if len(frequencies) > 1:
+                raise ExtractionError(f'{accession}: several allele frequencies that disagree: {sorted(frequencies)}')
+            info['AF'] = [float(frequencies[0])]
+        return info
+
+    def _mutation_order(self, accession, row, group, parents):
+        """A call's order within each parent region, one value per parent in the order of PARENT_REGION_ACCESSION
+        ('.' where none): LINKED_VARIANT_MUTATION_ORDER (estd192) or LINKED_VAR_BREAKPOINT_ORDER (complex
+        rearrangements: nstd133, estd236), the same notion in two tables (merged on 2026-12-05). Or the placement's own
+        order (VAR_PLAC_MUTATION_ORDER, estd192's region placements). Two different orders for one region, or orders
+        both in the regions and on the placement, fail the study."""
+        per_parent = {}
+        for parent_row in group:
+            order = parent_row['parent_mutation_order']
+            parent = parent_row['parent_accession']
+            if order is None or parent not in parents:
+                continue
+            if per_parent.setdefault(parent, int(order)) != int(order):
+                raise ExtractionError(f'{accession}: two mutation orders in region {parent}')
+        for parent, order in self.breakpoint_orders.get(accession, {}).items():
+            if parent not in parents:
+                continue
+            if per_parent.setdefault(parent, order) != order:
+                raise ExtractionError(f'{accession}: a mutation order and a breakpoint order that differ in region '
+                                      f'{parent}')
+        placement_order = row['placement_mutation_order']
+        if per_parent and placement_order is not None:
+            raise ExtractionError(f'{accession}: a mutation order both in its regions and on its placement')
+        if per_parent:
+            return [per_parent.get(parent) for parent in parents]
+        if placement_order is not None:
+            return [int(placement_order)]
+        return None
+
+    def _repeats(self, accession, row):
+        """(repeat unit, repeat counts, reference count).
+
+        A call's '[AAAC]10' gives ('AAAC', (10,), None); '[ATT]8 (ref)' gives ('ATT', (), 8): the call is the
+        reference allele. A region's counts '10,11,8,9' and motif 'ATT', with the reference call '[ATT]8 (ref)',
+        give ('ATT', (9, 10, 11), 8): one <CNV:TR> allele per count other than the reference one.
+        """
+        if row['call_repeat_count']:
+            text = row['call_repeat_count'].strip()
+            match = CALL_REPEAT_COUNT.fullmatch(text)
+            if match:
+                count = _repeat_number(match.group(2))
+                if match.group(3):
+                    return match.group(1).upper(), (), count
+                return match.group(1).upper(), (count,), None
+            if REPEAT_COUNT.fullmatch(text):
+                return None, (_repeat_number(text),), None
+            raise ExtractionError(f'{accession}: repeat count {text!r} is neither [unit]count nor a number')
+        if row['region_repeat_counts']:
+            parts = [part.strip() for part in row['region_repeat_counts'].split(',')]
+            if not all(REPEAT_COUNT.fullmatch(part) for part in parts):
+                raise ExtractionError(f'{accession}: repeat counts {row["region_repeat_counts"]!r} are not numbers')
+            counts = {_repeat_number(part) for part in parts}
+            reference = self._region_reference_count(accession, row, counts)
+            motif = row['region_repeat_motif']
+            return (motif.strip().upper() if motif else None), tuple(sorted(counts - {reference})), reference
+        if row['region_repeat_motif']:
+            raise ExtractionError(f'{accession}: a repeat motif with no repeat count')
+        return None, (), None
+
+    @staticmethod
+    def _region_reference_count(accession, row, counts):
+        """The count of the region's call marked '(ref)', which must be one of the region's counts."""
+        text = row.get('region_reference_repeat_count')
+        if not text:
+            return None
+        if text != row.get('region_reference_repeat_count_max'):
+            raise ExtractionError(f'{accession}: two reference repeat counts: {text!r} and '
+                                  f'{row.get("region_reference_repeat_count_max")!r}')
+        match = CALL_REPEAT_COUNT.fullmatch(text.strip())
+        if not match or not match.group(3):
+            raise ExtractionError(f'{accession}: reference repeat count {text!r} is not [unit]count (ref)')
+        reference = _repeat_number(match.group(2))
+        if reference not in counts:
+            raise ExtractionError(f'{accession}: reference repeat count {reference} is not one of the region\'s '
+                                  f'counts {sorted(counts)}')
+        return reference
+
+    def _links(self, accession, row, what):
+        """The submitter IDs of the call's samples or samplesets; a link to a missing or unnamed one fails."""
+        count = int(row[f'{what}_links'] or 0)
+        if count == 0:
+            return ()
+        names = [row[f'{what}_name']] if count == 1 else self.multi_links.get(accession, {}).get(what, [])
+        if len(names) != count:
+            raise ExtractionError(f'{accession}: {count} {what} links, but {len(names)} listed')
+        if any(not name for name in names):
+            raise ExtractionError(f'{accession}: linked to a {what} that is missing or has no submitter ID')
+        return tuple(sorted(set(names)))
+
+    def _count_links(self, call_samples, call_samplesets):
+        if len(call_samples) > 1:
+            self.counts['calls_with_several_samples'] += 1
+        if call_samples and call_samplesets:
+            self.counts['calls_with_sample_and_sampleset'] += 1
+        elif call_samplesets:
+            self.counts['calls_with_sampleset_only'] += 1
+        elif not call_samples:
+            self.counts['calls_with_neither_sample_nor_sampleset'] += 1
+
+    def _call_experiment_description(self, accession, group):
+        """The merged description of the call's experiment: one discovery or genotyping experiment per call."""
+        experiment_ids = {row['call_experiment_id'] for row in group}
+        if experiment_ids == {None}:
+            raise ExtractionError(f'{accession}: call with no experiment (VARIANT_CALL_EXPERIMENT)')
+        if len(experiment_ids) > 1:
+            raise ExtractionError(f'{accession}: call linked to several experiments: '
+                                  f'{", ".join(str(item) for item in sorted(experiment_ids - {None}))}')
+        experiment_id = experiment_ids.pop()
+        experiment = self.descriptions.experiments.get(experiment_id)
+        if experiment is None:
+            raise ExtractionError(f'{accession}: experiment {experiment_id} is not an experiment of study {self.study}')
+        if experiment.experiment_type not in CALLING_TYPES:
+            raise ExtractionError(f'{accession}: linked to {experiment.experiment_type} experiment {experiment_id}, '
+                                  f'not a discovery or genotyping experiment')
+        description = self.descriptions.description_of[experiment_id]
+        self.counts[f'calls_with_description_{description}'] += 1
+        return description
+
+    def _validation_results(self, accession, group):
+        """VALIDATION_RESULT values, one per distinct validation (experiment and result), in a fixed order.
+
+        Rows repeat per parent and per duplicated CI row, so identical (experiment, result) pairs count once.
+        """
+        pairs = {(row['validation_experiment_id'], row['validation_result']) for row in group
+                 if row['validation_experiment_id'] is not None or row['validation_result'] is not None}
+        values = []
+        for experiment_id, result in pairs:
+            description = self.descriptions.description_of.get(experiment_id)
+            if description is None:
+                raise ExtractionError(f'{accession}: validated by experiment {experiment_id}, which is not an '
+                                      f'experiment of study {self.study}')
+            if not result:
+                raise ExtractionError(f'{accession}: validation by experiment {experiment_id} with no result')
+            values.append((description_sort_key(description), result, description))
+        if values:
+            self.counts['calls_validated'] += 1
+            self.counts['validation_results'] += len(values)
+        return [f'{description}:{result}' for _, result, description in sorted(values)]
 
     def _check_w2(self, accession, kind, row):
         if not row['assembly_known']:
@@ -446,14 +812,48 @@ class StudyReader:
                 accession=accession, kind=RecordKind.REGION, so_term=first['so_term'], so_id=self._so_id(first),
                 chromosome=anchor['chromosome'], start=int(anchor['start_pos']),
                 end=int(anchor['stop_pos'] if anchor['stop_pos'] is not None else anchor['start_pos']),
-                placement_method=anchor['placement_method'], info={'REGION_ASSERTION_METHOD': first['assertion_method']},
+                placement_method=anchor['placement_method'],
+                info={'REGION_ASSERTION_METHOD': first['assertion_method'], **self._region_text(accession, first)},
             ))
         records.sort(key=lambda record: (record.chromosome, record.start, record.accession))
         return iter(records)
 
+    def _region_text(self, accession, row):
+        """Submitter ID and description of a translocation region with no placement of its own (ticket 20)."""
+        info = {}
+        if row.get('submitter_variant_id') and str(row['submitter_variant_id']).strip():
+            info['SUBMITTER_VARIANT_ID'] = str(row['submitter_variant_id']).strip()
+        description = _single(accession, 'descriptions', row.get('variant_description'),
+                              row.get('variant_description_max'))
+        if description and description.strip():
+            info['DESCRIPTION'] = description.strip()
+        return info
+
     def _side(self, accession, kind, reason, placement_id, detail):
         self.counts[f'side_list_{reason}'] += 1
         self.side_list.append(SideListEntry(self.study, accession, kind, reason, self.assembly, placement_id, detail))
+
+
+def _trailing_number(text):
+    """The number a submitter ID ends with ('variant_call_97' -> 97), or None."""
+    match = re.search(r'(\d+)$', str(text or '').strip())
+    return int(match.group(1)) if match else None
+
+
+def _single(accession, plural, minimum, maximum):
+    """The value of a field read as MIN and MAX: two different values fail the study."""
+    if minimum != maximum:
+        raise ExtractionError(f'{accession}: several {plural} that disagree: {minimum!r} and {maximum!r}')
+    return minimum
+
+
+def _database_reference(database_name, database_id):
+    """'<database>:<identifier>'; an identifier that already starts with its database's prefix is not prefixed
+    twice ('HP:0001250')."""
+    name, identifier = (database_name or '').strip(), str(database_id or '').strip()
+    if identifier.lower().startswith(name.lower() + ':'):
+        return identifier
+    return f'{name}:{identifier}'
 
 
 def study_side_list(database, study) -> List[SideListEntry]:
