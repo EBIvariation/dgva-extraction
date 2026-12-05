@@ -52,12 +52,26 @@ PLACEMENT_COLUMNS = (
     'submitted_type', 'hgvs_name', 'placement_rank', 'cytoband', 'alt_status', 'placement_mutation_order',
     'call_sequence', 'call_repeat_count', 'region_repeat_counts', 'region_repeat_motif',
     'region_reference_repeat_count', 'region_reference_repeat_count_max',
+    'submitter_variant_id', 'variant_description', 'variant_description_max', 'clinical_significance',
+    'variant_origin', 'phenotype_description', 'submitted_length', 'submitted_length_max', 'log2_ratio',
+    'log2_ratio_max', 'support_count', 'support_count_max', 'low_quality',
 )
 # nstd128's call repeat counts carry their unit: '[AAAC]10', '[AAAAAC]0.5' (ticket 18). One call per region is the
 # reference count, marked '[ATT]8 (ref)': as in the submitter's lobSTR VCFs, it is not an ALT allele (2026-12-04).
 CALL_REPEAT_COUNT = re.compile(r'\[([A-Za-z]+)\](\d+(?:\.\d+)?)( \(ref\))?')
 REPEAT_COUNT = re.compile(r'\d+(?:\.\d+)?')
 HGVS_NOT_GIVEN = 'NOT_GIVEN'
+# Ticket 20: one INFO key per supporting sequence type (VAR_CALL_SUPPORT_EXT_LINK.SEQUENCE_TYPE). Another type fails the
+# study.
+SEQUENCE_LINK_KEYS = {
+    'evidence_seq': 'EVIDENCE_SEQUENCE_LINKS',
+    'support_seq': 'SUPPORTING_SEQUENCE_LINKS',
+    'variant_seq': 'VARIANT_SEQUENCE_LINKS',
+    '5_inner_flank': 'INNER_FLANK_5_PRIME_LINKS',
+    '3_inner_flank': 'INNER_FLANK_3_PRIME_LINKS',
+}
+SOMATIC_ORIGIN = 'somatic'
+INTEGER = re.compile(r'[+-]?\d+(?:\.0+)?')
 
 
 # Ticket 10, point 4: the types whose several placements are breakpoints rather than alternative locations.
@@ -280,6 +294,14 @@ class StudyReader:
     multi_links: Dict[str, Dict[str, List[Optional[str]]]] = field(default_factory=dict)
     # accession -> the distinct allele frequencies of the call (ALLELE_FREQUENCY, ticket 18); more than one fails it.
     allele_frequencies: Dict[str, List[float]] = field(default_factory=dict)
+    # Ticket 20, accession -> values, from the per-study queries: phenotype links ('HP:0001250'), INFO key -> links
+    # ('ClinVar:SCV000045941'), and 'AC'/'AN' -> distinct values (more than one fails the call).
+    phenotypes: Dict[str, List[str]] = field(default_factory=dict)
+    links: Dict[str, Dict[str, List[str]]] = field(default_factory=dict)
+    allele_counts: Dict[str, Dict[str, List[int]]] = field(default_factory=dict)
+    # accession -> {parent region: order} from LINKED_VAR_BREAKPOINT_ORDER, without the orders that carry no
+    # information (study_breakpoint_orders.sql); merged into MUTATION_ORDER.
+    breakpoint_orders: Dict[str, Dict[str, int]] = field(default_factory=dict)
 
     @property
     def binds(self):
@@ -303,6 +325,7 @@ class StudyReader:
         self.allele_frequencies = {}
         for row in self.database.stream('study_allele_frequencies', {'study': self.study}):
             self.allele_frequencies.setdefault(row['accession'], []).append(row['allele_frequency'])
+        self._read_annotations()
         self.plans = plan_multi_placements(self.database.stream('multi_placement_variants', self.binds),
                                            self.alleles, self.counts)
         placements = self._placement_records(self.database.stream('study_records', self.binds))
@@ -402,6 +425,7 @@ class StudyReader:
         ci_pos, ci_end = self._confidence_intervals(accession, row)
         parents = self._parents(accession, group)
         info = self._gap_info(accession, row, group, parents)
+        info.update(self._annotation_info(accession, kind, row, group, parents))
         repeat_unit, repeat_counts, reference_count = self._repeats(accession, row)
         if reference_count is not None:
             if kind == RecordKind.CALL.value:
@@ -442,6 +466,104 @@ class StudyReader:
                 'zygosity': row['zygosity'], 'copy_number': row['copy_number']}),
         )
 
+    # --- Variant annotations (ticket 20) ---
+
+    def _read_annotations(self):
+        """The multi-valued and unindexed annotations (phenotype links, external and sequence links, AC/AN), read
+        once per study and merged by accession."""
+        self.phenotypes = {}
+        for row in self.database.stream('study_phenotypes', {'study': self.study}):
+            self.phenotypes.setdefault(row['accession'], []).append(
+                _database_reference(row['database_name'], row['database_id']))
+        self.links = {}
+        for row in self.database.stream('study_external_links', {'study': self.study}):
+            self._add_link(row, 'EXTERNAL_LINKS')
+        for row in self.database.stream('study_sequence_links', {'study': self.study}):
+            sequence_type = (row['sequence_type'] or '').strip()
+            if sequence_type not in SEQUENCE_LINK_KEYS:
+                raise ExtractionError(f'{row["accession"]}: supporting sequence type {sequence_type!r} has no INFO key')
+            self._add_link(row, SEQUENCE_LINK_KEYS[sequence_type])
+        self.allele_counts = {}
+        for row in self.database.stream('study_allele_counts', {'study': self.study}):
+            self.allele_counts.setdefault(row['accession'], {}).setdefault(row['key_name'], []).append(
+                int(row['value']))
+        self.breakpoint_orders = self._informative_breakpoint_orders(
+            list(self.database.stream('study_breakpoint_orders', {'study': self.study})))
+
+    def _informative_breakpoint_orders(self, rows):
+        """The order of each call within its parent region, written in MUTATION_ORDER (decided 2026-12-05), except
+        where it carries no information: in a region with a single call (nstd115), and in a study where every order is
+        the trailing number of the call's submitter ID ('variant_call_97' -> 97: estd212, estd216, estd206)."""
+        if rows and all(_trailing_number(row['submitter_variant_id']) == int(row['breakpoint_order']) for row in rows):
+            self.counts['breakpoint_order_left_out_submitter_id_number'] += len(rows)
+            return {}
+        orders = {}
+        for row in rows:
+            if int(row['calls_in_region']) == 1:
+                self.counts['breakpoint_order_left_out_single_call_region'] += 1
+                continue
+            orders.setdefault(row['accession'], {})[row['parent_accession']] = int(row['breakpoint_order'])
+        return orders
+
+    def _add_link(self, row, key):
+        values = self.links.setdefault(row['accession'], {}).setdefault(key, [])
+        values.append(_database_reference(row['database_name'], row['database_id']))
+        if row['invalid']:
+            # Written all the same (decided 2026-12-04); counted for docs/edge-cases.md.
+            self.counts[f'invalid_{key.lower()}'] += 1
+
+    def _annotation_info(self, accession, kind, row, group, parents):
+        """INFO values of the variant annotations: submitter ID, description, attributes, and on calls clinical
+        significance, origin, phenotypes, links, AC/AN and the breakpoint order within each parent region."""
+        info = {}
+        if row['submitter_variant_id'] and str(row['submitter_variant_id']).strip():
+            info['SUBMITTER_VARIANT_ID'] = str(row['submitter_variant_id']).strip()
+        description = _single(accession, 'descriptions', row['variant_description'], row['variant_description_max'])
+        if description and description.strip():
+            info['DESCRIPTION'] = description.strip()
+        length = _single(accession, 'submitted lengths', row['submitted_length'], row['submitted_length_max'])
+        if length is not None:
+            text = str(length).strip()
+            if not INTEGER.fullmatch(text):
+                raise ExtractionError(f'{accession}: submitted length (insertion_length) {text!r} is not an integer')
+            info['SUBMITTED_VARIANT_LENGTH'] = int(float(text))
+        log2 = _single(accession, 'log2 values', row['log2_ratio'], row['log2_ratio_max'])
+        if log2 is not None:
+            try:
+                info['LOG2_RATIO'] = float(str(log2).strip())
+            except ValueError:
+                raise ExtractionError(f'{accession}: log2_value {log2!r} is not a number') from None
+        support = _single(accession, 'support counts', row['support_count'], row['support_count_max'])
+        if support is not None:
+            text = str(support).strip()
+            if not INTEGER.fullmatch(text):
+                raise ExtractionError(f'{accession}: support_count {text!r} is not an integer')
+            info['SUPPORT_COUNT'] = int(float(text))
+        if row['low_quality'] is not None:
+            if str(row['low_quality']).strip() != '1':
+                raise ExtractionError(f'{accession}: is_low_quality {row["low_quality"]!r} is not 1')
+            info['LOW_QUALITY'] = True
+        if kind == RecordKind.REGION.value:
+            return info
+        if row['clinical_significance']:
+            # ClinVar style (decided 2026-12-04): 'Likely pathogenic' -> 'Likely_pathogenic'.
+            info['CLNSIG'] = ['_'.join(row['clinical_significance'].split())]
+        if row['variant_origin']:
+            origin = row['variant_origin'].strip()
+            info['VARIANT_ORIGIN'] = origin
+            if origin.lower() == SOMATIC_ORIGIN:
+                info['SOMATIC'] = True
+        if accession in self.phenotypes:
+            info['PHENOTYPE'] = self.phenotypes[accession]
+        if row['phenotype_description'] and row['phenotype_description'].strip():
+            info['PHENOTYPE_DESCRIPTION'] = row['phenotype_description'].strip()
+        info.update(self.links.get(accession, {}))
+        for key, values in self.allele_counts.get(accession, {}).items():
+            if len(values) > 1:
+                raise ExtractionError(f'{accession}: several {key} values that disagree: {sorted(values)}')
+            info[key] = [values[0]] if key == 'AC' else values[0]
+        return info
+
     # --- Gap fields (ticket 18) ---
 
     def _gap_info(self, accession, row, group, parents):
@@ -472,9 +594,11 @@ class StudyReader:
         return info
 
     def _mutation_order(self, accession, row, group, parents):
-        """A call's order within each parent region (LINKED_VARIANT_MUTATION_ORDER), one value per parent in the
-        order of PARENT_REGION_ACCESSION ('.' where none); or the placement's own order (VAR_PLAC_MUTATION_ORDER,
-        estd192's region placements). Both on one record fails the study."""
+        """A call's order within each parent region, one value per parent in the order of PARENT_REGION_ACCESSION
+        ('.' where none): LINKED_VARIANT_MUTATION_ORDER (estd192) or LINKED_VAR_BREAKPOINT_ORDER (complex
+        rearrangements: nstd133, estd236), the same notion in two tables (merged on 2026-12-05). Or the placement's own
+        order (VAR_PLAC_MUTATION_ORDER, estd192's region placements). Two different orders for one region, or orders
+        both in the regions and on the placement, fail the study."""
         per_parent = {}
         for parent_row in group:
             order = parent_row['parent_mutation_order']
@@ -483,6 +607,12 @@ class StudyReader:
                 continue
             if per_parent.setdefault(parent, int(order)) != int(order):
                 raise ExtractionError(f'{accession}: two mutation orders in region {parent}')
+        for parent, order in self.breakpoint_orders.get(accession, {}).items():
+            if parent not in parents:
+                continue
+            if per_parent.setdefault(parent, order) != order:
+                raise ExtractionError(f'{accession}: a mutation order and a breakpoint order that differ in region '
+                                      f'{parent}')
         placement_order = row['placement_mutation_order']
         if per_parent and placement_order is not None:
             raise ExtractionError(f'{accession}: a mutation order both in its regions and on its placement')
@@ -682,14 +812,48 @@ class StudyReader:
                 accession=accession, kind=RecordKind.REGION, so_term=first['so_term'], so_id=self._so_id(first),
                 chromosome=anchor['chromosome'], start=int(anchor['start_pos']),
                 end=int(anchor['stop_pos'] if anchor['stop_pos'] is not None else anchor['start_pos']),
-                placement_method=anchor['placement_method'], info={'REGION_ASSERTION_METHOD': first['assertion_method']},
+                placement_method=anchor['placement_method'],
+                info={'REGION_ASSERTION_METHOD': first['assertion_method'], **self._region_text(accession, first)},
             ))
         records.sort(key=lambda record: (record.chromosome, record.start, record.accession))
         return iter(records)
 
+    def _region_text(self, accession, row):
+        """Submitter ID and description of a translocation region with no placement of its own (ticket 20)."""
+        info = {}
+        if row.get('submitter_variant_id') and str(row['submitter_variant_id']).strip():
+            info['SUBMITTER_VARIANT_ID'] = str(row['submitter_variant_id']).strip()
+        description = _single(accession, 'descriptions', row.get('variant_description'),
+                              row.get('variant_description_max'))
+        if description and description.strip():
+            info['DESCRIPTION'] = description.strip()
+        return info
+
     def _side(self, accession, kind, reason, placement_id, detail):
         self.counts[f'side_list_{reason}'] += 1
         self.side_list.append(SideListEntry(self.study, accession, kind, reason, self.assembly, placement_id, detail))
+
+
+def _trailing_number(text):
+    """The number a submitter ID ends with ('variant_call_97' -> 97), or None."""
+    match = re.search(r'(\d+)$', str(text or '').strip())
+    return int(match.group(1)) if match else None
+
+
+def _single(accession, plural, minimum, maximum):
+    """The value of a field read as MIN and MAX: two different values fail the study."""
+    if minimum != maximum:
+        raise ExtractionError(f'{accession}: several {plural} that disagree: {minimum!r} and {maximum!r}')
+    return minimum
+
+
+def _database_reference(database_name, database_id):
+    """'<database>:<identifier>'; an identifier that already starts with its database's prefix is not prefixed
+    twice ('HP:0001250')."""
+    name, identifier = (database_name or '').strip(), str(database_id or '').strip()
+    if identifier.lower().startswith(name.lower() + ':'):
+        return identifier
+    return f'{name}:{identifier}'
 
 
 def study_side_list(database, study) -> List[SideListEntry]:

@@ -49,8 +49,8 @@ Decided in ticket 10 on 2026-11-20. Each is valid VCF 4.4; the exact type stays 
 
 | Case | Written as | Where it occurs | What would make it exact |
 |---|---|---|---|
-| `SVCLAIM` on `<DEL>`/`<DUP>` from `deletion`, `duplication`, `tandem duplication` or the mobile element deletions, which don't say whether the call claims abundance or adjacency | `SVCLAIM=D` (abundance), the default: most DGVa technologies (arrays, read depth) measure abundance | `nstd83`: 15 deletions; most studies | Derive it from the study metadata, for example the detection method (sequencing calls may be `J` or `DJ`). A later ticket, if the gain is worth the cost. |
-| Translocations with one placement (the partner breakpoint isn't a placement of the variant) | `<TRA>`, defined in the file, with `SVLEN=.` | `estd236` (74 of its 89 rows), `nstd83` (20 call placements and 10 regions), and other studies | Breakend notation where DGVa has the mate (`VARIANT_MATE`, not read: section 4c). Translocations given as two placements are written as breakend pairs since 2026-11-20. |
+| `SVCLAIM` on `<DEL>`/`<DUP>` from `deletion`, `duplication`, `tandem duplication` or the mobile element deletions, which don't say whether the call claims abundance or adjacency | `SVCLAIM=D` (abundance), the default: most DGVa technologies (arrays, read depth) measure abundance | `nstd83`: 15 deletions; most studies | Derive it from the study metadata, for example the detection method (sequencing calls may be `J` or `DJ`), and from the supporting sequence links (ticket 20): evidence sequences that span the junction (traces, clones) point to `J` (asked for on 2026-12-04). A later ticket, if the gain is worth the cost. |
+| Translocations with one placement (the partner breakpoint isn't a placement of the variant) | `<TRA>`, defined in the file, with `SVLEN=.` | `estd236` (74 of its 89 rows), `nstd83` (20 call placements and 10 regions), and other studies | None from the database: `VARIANT_MATE` is empty (ticket 20, 2026-12-04), and the only mates ever submitted are in a 2015 `estd192` file the 2018 reload replaced. Translocations given as two placements are written as breakend pairs since 2026-11-20. |
 | Translocations given as two breakpoints with no breakpoint order | A breakend pair, `From` taken as the lower position (natural chromosome order, then position), as dbVar does. The orientation depends on that choice when the two strands differ. | `nstd115` (29,142 variants), `nstd107` (1,383), `nstd99` (1,077), and the `translocation` regions of `nstd106` (2,862) | The real breakpoint order; none is known. Decided 2026-11-20 (ticket 10, point 4). |
 | Translocations given as two breakpoints with strand `not reported` or missing | Two `<TRA>` records linked by `EVENT`, `EVENTTYPE=TRA`: breakend notation can't say the orientation is unknown | About 2,150 intrachromosomal translocations: `nstd106` (1,211), `nstd107` (461), `nstd99` (475); a few dozen with one strand missing | The strands; none is known |
 | Inversions and CNVs given as two single-base breakpoints on one chromosome | One record from the first breakpoint to the second; the second placement is on the side list (`merged_breakpoint`) | 140 variants in `nstd133` | Nothing, if the breakpoints are the variant's ends, as assumed |
@@ -75,8 +75,8 @@ NCBI35, calls and regions), found the same chromosome, END and ALT for every rec
 `nstd35` insertions placed on a range (section 1b). POS is one lower in ours by design: symbolic alleles carry a
 padding base (POS = start − 1), where dbVar writes POS = start; a variant starting at position 1 is at POS 1 in both.
 dbVar's VCFs leave out `complex substitution` and `sequence alteration` (249 `estd3` records and 62 `nstd35`
-records that ours has). dbVar fills `SVLEN` of insertions from `VARIANT_ATTRIBUTE.insertion_length` (section 4c),
-where ours writes `.`.
+records that ours has). dbVar fills `SVLEN` of insertions from `VARIANT_ATTRIBUTE.insertion_length` (section 4c);
+since ticket 20 ours does too.
 
 ## 1d. Written, but the VCF fails vcf_validator (found 2026-11-23, ticket 13)
 
@@ -140,6 +140,9 @@ section 1d. Not run on NCBI35/36: see section 1e.
 | A mutation order both in the call's regions and on its placement, or two orders for one region (ticket 18) | not counted; `estd192` only has either | `_mutation_order()` |
 | A repeat count that is neither `[unit]count` nor a number; region counts that aren't numbers; a motif with no count (ticket 18) | 0 on 2026-12-04: all call counts are `[unit]count` (3,066,107) or `[unit]count (ref)` (1,328,521) | `_repeats()` |
 | A region with two reference calls that disagree, a reference count that isn't `[unit]count (ref)`, or one that isn't among the region's counts (ticket 18) | not counted | `_region_reference_count()` |
+| Several descriptions, submitted lengths, log2 values or support counts that disagree for one variant; `AC` or `AN` values that disagree beyond the known duplicate rows; a mutation order and a breakpoint order that differ for one region (ticket 20) | `checks --step annotations` (whole database, 2026-12-04): see section 4c | `_annotation_info()`, `_single()`, `_mutation_order()` |
+| A submitted length or support count that isn't an integer, a log2 value that isn't a number, `is_low_quality` other than `1` (ticket 20) | 0 in the 0.1% sample of `insertion_length` (2026-12-04); not counted for the others | `_annotation_info()` |
+| A supporting sequence type other than the five with a key (ticket 20) | 0: the 5 types of the 2026-12-04 profile | `_read_annotations()` |
 
 ## 3. Not written; on the side list
 
@@ -225,32 +228,39 @@ JSON".
 | RefSeq-only assemblies (section 1e) | 101 studies | Their VCFs are left out of the metadata; listed. A study with only such assemblies fails | Decision deferred |
 | Sample with no BioSample found (no `BioSD` link, Coriell ID not found or ambiguous) | most | A new `bioSampleObject`, ERC000011 `collection date` and `geographic location` set to `not provided` | — |
 
-### 4c. Fields the GVF already carries, which no ticket covers
+### 4c. Variant annotations: done (sprint 4, ticket 20, 2026-12-04)
 
-The gap table lists only what the GVF lacks. These columns reach the GVF (reference document, "Columns that reach
-the GVF"), so a VCF without them loses data that the GVF has. Keys are agreed in `etc/vcf_keys.yaml` for some of
-them (`SUBMITTER_VARIANT_ID`, `DESCRIPTION`, `PHENOTYPE`, `EXTERNAL_LINKS`, `CLNSIG`, `SOMATIC`, `AC`, `AN`). Reading
-them is ticket 20 of the sprint 4 draft (planned for sprint 5):
+Read since ticket 20. Keys and rules are in `docs/vcf-representation.md` ("Variant annotations").
+`dgva-extraction checks --step annotations` counts each field per study. Whole database, 2026-12-04, 1,527 s; withdrawn
+variants left out:
 
-| Data | Tables | GVF attribute | Legacy VCF key |
-|---|---|---|---|
-| Submitter variant ID | `VARIANT_STUDY.SUBMITTER_VARIANT_ID` | `Alias`, `submitter_variant_*_id` | `NAME` |
-| Description | `VARIANT_DESCRIPTION` | `variant_*_description` | `DESC` |
-| Event ID | `VARIANT_EVENT` | `event_id` | |
-| Variant attributes: log2 value, support count, loss of heterozygosity, insertion length (the insertion's `SVLEN`, as dbVar writes it: `nstd35`) | `VARIANT_ATTRIBUTE` | same names | `LOG2VAL`, `SUPPNUM`, `LOH` |
-| Clinical significance, mode of inheritance, origin | `VARIANT_CALL_CLIN_SIGNIF`, `_MODE_OF_INHERIT`, `_ORIGIN` | `clinical_significance`, `mode_of_inheritance`, `var_origin` | `CLINSIG`, `MOI`, `ORIGIN` |
-| Phenotype links and descriptions | `VARIANT_CALL_PHENOTYPE`, `VARIANT_CALL_PHENO_DESCRIPTION` | `phenotype_link`, `phenotype_description` | `PHENOLINK`, `PHENODESC` |
-| External links | `VARIANT_CALL_EXT_LINK` → `EXTERNAL_LINK` | `Dbxref` | `DBXREF` |
-| Supporting and evidence sequence links | `VAR_CALL_SUPPORT_EXT_LINK` (455,310 calls, 15 studies) | `<type>_link` | `SUPPLINK`, `EVIDLINK`, `3INLINK`, … |
-| Breakpoint order | `LINKED_VAR_BREAKPOINT_ORDER`, `VAR_PLAC_BREAKPOINT_ORDER` | `mutation_order`, `breakpoint_order` | `BNDORDER` |
-| Strand (on breakpoints it gives the breakend join orientation: section 1c) | `VARIANT_PLACEMENT_STRAND` | column 7 | |
-| Allele count and number | `ALLELE_COUNT`, `ALLELE_NUMBER` | `allele_count`, `allele_number` | `AC`, `AN` |
-| Allele frequency outside the load tables | `ALLELE_FREQUENCY` | `allele_frequency` | `AF` (key exists, not read) |
-| Mates | `VARIANT_MATE` (never read by the exporter, bug B9) | wrong `mate_id` | |
+| Field | Variants or links | Studies | Key |
+|---|---:|---|---|
+| Submitter variant ID | 44,158,606 | all 206 | `SUBMITTER_VARIANT_ID` |
+| Description | 6,863,763 | 53 (`nstd128` 2.66 M, `estd118` 1.69 M, `nstd82` 1.31 M) | `DESCRIPTION` |
+| Submitted length (`insertion_length`) | 7,854,748 | 41 (`nstd112` 3.30 M, `estd59` 2.15 M, `estd22` 780 k) | `SUBMITTED_VARIANT_LENGTH`; `SVLEN` of insertions |
+| Log2 value | 14,791 | `nstd84`, `nstd80` | `LOG2_RATIO` |
+| Support count | 112,869 | 17 (`nstd21`, `nstd4`, `nstd48`…) | `SUPPORT_COUNT` |
+| Low quality | 109,982 | `estd59` (105,631), `estd55` (4,351) | `LOW_QUALITY` |
+| Clinical significance | 43,056 calls | 22 (`nstd37` 33,048) | `CLNSIG` |
+| Origin | 311,941 calls (69,259 somatic: `estd192`, `nstd94`, `nstd11`, `nstd125`) | 30 (`nstd94` 177 k, `estd192` 68 k) | `VARIANT_ORIGIN`, `SOMATIC` |
+| Phenotype links | 53,672 distinct on 35,338 calls (132,782 rows: `VARIANT_CALL_PHENOTYPE` repeats rows) | 28 | `PHENOTYPE` |
+| Phenotype description | 56,109 calls | 11 (`estd222` 35,508) | `PHENOTYPE_DESCRIPTION` |
+| External links | 539,836 on 528,625 calls, 2,971 flagged `INVALID` (`nstd37` 2,937, `nstd90` 30, `nstd101` 4) | 20 (`nstd6` 415 k dbSNP) | `EXTERNAL_LINKS` |
+| Supporting sequence links | 595,916 on 456,135 calls, 2,932 flagged `INVALID` (`nstd6` 1,710, `nstd140` 730, `nstd11` 422, `nstd2` 44, `nstd1` 26) | 15 | one key per sequence type |
+| Breakpoint order within a region | 103,054 calls in 6 studies; 947 informative (`nstd133` 921, `estd236` 26). Left out: `estd212`, `estd216`, `estd206` (72,972, the submitter ID's trailing number) and `nstd115` (29,142, single-call regions) | | `MUTATION_ORDER` (merged on 2026-12-05) |
+| `AC`, `AN` | 37,561 calls each (duplicate rows removed) | `nstd137`, `nstd134`, `nstd126` | `AC`, `AN` |
 
-Needed: count which of these hold submitted data, add keys in ticket 10's table, and add them to sprint 4's reader
-work alongside the gap fields. Metadata that reaches the GVF (study, subject, sample and publication pragmas) is for
-the metadata work (plan step 4).
+No study fails on the new guards: no descriptions, attributes or `AC`/`AN` values disagree, and `VARIANT_ATTRIBUTE`
+holds no attribute other than the four that are read.
+
+**Empty, so nothing to write:** `VARIANT_EVENT`, `VARIANT_CALL_MODE_OF_INHERIT`, `VARIANT_MATE` (exact counts). No
+load ever inserted into them (reference document, load analysis).
+
+**Already read before ticket 20:** strand, and the `From`/`To` breakpoint order of placements (`VAR_PLAC_BREAKPOINT_ORDER`,
+breakend pairs since 2026-11-20). Allele frequencies: ticket 18.
+
+Still not written: the `estd214`/`estd219` copy numbers and allele frequencies from the load tables (section 4a).
 
 ## 5. Assumptions not yet checked on real data
 

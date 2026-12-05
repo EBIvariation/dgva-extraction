@@ -193,3 +193,46 @@ def test_gaps_step_counts_fields_per_study_and_compares_with_the_gap_table(tmp_p
     assert '| `calls_with_disagreeing_allele_frequencies` | 1 | nstd1 (1) |' in summary
     rows = (output / 'gap_fields_per_study.tsv').read_text().splitlines()
     assert len(rows) == 3 and rows[0].startswith('study_accession\tsubmitted_placements\tplacements_with_hgvs')
+
+
+def test_annotations_step_counts_the_fields_per_study(tmp_path, monkeypatch):
+    config = tmp_path / 'config.yaml'
+    config.write_text('DGVA: {host: h, port: 1521, service_name: s, user: u, password: p}\n')
+
+    class Session(FakeSession):
+        def stream(self, name, binds):
+            self.calls.append((name, binds))
+            study = binds.get('study')
+            if name == 'check_experiment_descriptions':
+                return iter(EXPERIMENTS)
+            if name == 'check_annotations_per_study':
+                return iter([{'study_accession': study, 'calls': 6, 'regions': 4, 'variants_with_submitter_id': 10,
+                              'calls_with_clinical_significance': 3 if study == 'nstd1' else 0}])
+            if name == 'study_phenotypes':
+                return iter([{'accession': 'essv1', 'database_name': 'HP', 'database_id': '1'},
+                             {'accession': 'essv1', 'database_name': 'HP', 'database_id': '2'}]
+                            if study == 'nstd1' else [])
+            if name == 'study_external_links':
+                return iter([{'accession': 'essv1', 'database_name': 'ClinVar', 'database_id': 'SCV1', 'invalid': 1}])
+            if name == 'study_sequence_links':
+                return iter([])
+            if name == 'check_breakpoint_orders_per_study':
+                return iter([{'calls_with_breakpoint_order': 2 if study == 'estd2' else 0}])
+            if name == 'study_allele_counts':  # two AC values for essv1: the reader would fail it
+                return iter([{'accession': 'essv1', 'key_name': 'AC', 'value': 1},
+                             {'accession': 'essv1', 'key_name': 'AC', 'value': 2},
+                             {'accession': 'essv1', 'key_name': 'AN', 'value': 4}] if study == 'nstd1' else [])
+            raise KeyError(name)
+
+    monkeypatch.setattr(cli, 'connect', lambda args: Session())
+    output = tmp_path / 'out'
+    assert cli.main(['--config', str(config), 'checks', '--output-dir', str(output), '--step', 'annotations']) == 0
+    summary = (output / 'summary.md').read_text()
+    assert '- 2 studies; 12 calls, 8 regions' in summary
+    assert '| `calls_with_clinical_significance` | 3 | nstd1 (3) |' in summary
+    assert '| `calls_with_phenotype` | 1 | nstd1 (1) |' in summary and '| `phenotype_links` | 2 | nstd1 (2) |' in summary
+    assert '| `invalid_external_links` | 2 | ' in summary
+    assert '| `calls_with_disagreeing_allele_counts` | 1 | nstd1 (1) |' in summary
+    assert '| `calls_with_breakpoint_order` | 2 | estd2 (2) |' in summary
+    rows = (output / 'annotations_per_study.tsv').read_text().splitlines()
+    assert len(rows) == 3 and rows[0].startswith('study_accession\tcalls\tregions\tvariants_with_submitter_id')

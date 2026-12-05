@@ -168,7 +168,8 @@ def duplicate_placements(args):
     return 0
 
 
-CHECK_STEPS = ('list_studies', 'check_types', 'experiments', 'calls_per_experiment', 'validations', 'samples', 'gaps')
+CHECK_STEPS = ('list_studies', 'check_types', 'experiments', 'calls_per_experiment', 'validations', 'samples', 'gaps',
+               'annotations')
 
 
 def _check_descriptions(database, context, output_dir):
@@ -320,9 +321,43 @@ def _check_gaps(database, args, context):
     return checks.gaps_summary(rows)
 
 
+def _check_annotations(database, args, context):
+    """Ticket 20: per study, how many calls and regions carry each variant annotation."""
+    descriptions = _check_descriptions(database, context, args.output_dir)
+    studies = [args.study] if args.study else descriptions.studies()
+    rows = []
+    for number, study in enumerate(studies, start=1):
+        started = time.time()
+        row = {'study_accession': study}
+        for result in database.stream('check_annotations_per_study', {'study': study}):
+            row.update(result)
+        for result in database.stream('check_breakpoint_orders_per_study', {'study': study}):
+            row.update(result)
+        phenotypes = list(database.stream('study_phenotypes', {'study': study}))
+        row['calls_with_phenotype'] = len({item['accession'] for item in phenotypes})
+        row['phenotype_links'] = len(phenotypes)
+        for name, prefix in (('study_external_links', 'external_links'), ('study_sequence_links', 'sequence_links')):
+            links = list(database.stream(name, {'study': study}))
+            row[f'calls_with_{prefix}'] = len({item['accession'] for item in links})
+            row[prefix] = len(links)
+            row[f'invalid_{prefix}'] = sum(1 for item in links if item['invalid'])
+        counts = list(database.stream('study_allele_counts', {'study': study}))
+        for key, column in (('AC', 'calls_with_allele_count'), ('AN', 'calls_with_allele_number')):
+            row[column] = len({item['accession'] for item in counts if item['key_name'] == key})
+        row['calls_with_disagreeing_allele_counts'] = (
+            len(counts) - len({(item['accession'], item['key_name']) for item in counts}))
+        rows.append(row)
+        logger.info(f'annotations: {study} ({number}/{len(studies)}), {time.time() - started:.1f} s')
+    columns = list(checks.ANNOTATION_COLUMNS)
+    write_rows(os.path.join(args.output_dir, 'annotations_per_study.tsv'), columns,
+               [{column: row.get(column, 0) for column in columns} for row in rows])
+    return checks.annotations_summary(rows)
+
+
 CHECK_FUNCTIONS = {'list_studies': _check_list_studies, 'check_types': _check_types,
                    'experiments': _check_experiments, 'calls_per_experiment': _check_calls_per_experiment,
-                   'validations': _check_validations, 'samples': _check_samples, 'gaps': _check_gaps}
+                   'validations': _check_validations, 'samples': _check_samples, 'gaps': _check_gaps,
+                   'annotations': _check_annotations}
 
 
 def run_checks(args):

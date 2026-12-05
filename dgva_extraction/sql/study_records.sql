@@ -22,6 +22,12 @@
 -- are subqueries: as joins, nstd83 took 17 s instead of 1 s. ALLELE_FREQUENCY has no index, so a per-row lookup scans
 -- it: study_allele_frequencies.sql reads it once per study. The mutation order of a call within each parent region
 -- (LINKED_VARIANT_MUTATION_ORDER) varies with the parent row.
+-- The variant annotations (ticket 20) are per-variant (submitter ID, description, attributes) and per-call
+-- (clinical significance, origin, phenotype description) lookups through indexes on the accession. Clinical significance,
+-- origin and phenotype description have one row per call (checked on 2026-12-04, whole tables): MIN only. The
+-- description and the attributes have no key: MIN and MAX differ when a variant has values that disagree, and the
+-- reader fails the study. Multi-valued and unindexed fields (phenotype links, external and sequence links, AC, AN, the
+-- breakpoint order of a call within its region) are read once per study by their own queries.
 -- Ordered in the database by chromosome name, start, accession and placement, so the writer can stream.
 -- Binds: study (a study accession), assembly (an assembly accession).
 SELECT
@@ -107,7 +113,37 @@ SELECT
          JOIN dgva.var_call_repeat_count rrc_ref ON rrc_ref.variant_call_accession = lr.linked_variant_accession
      WHERE vs.region_or_call = 'region' AND lr.variant_region_accession = vs.variant_accession
          AND rrc_ref.repeat_count LIKE '%(ref)') AS region_reference_repeat_count_max,
-    lmo.mutation_order AS parent_mutation_order
+    lmo.mutation_order AS parent_mutation_order,
+    vs.submitter_variant_id,
+    (SELECT MIN(d.variant_description) FROM dgva.variant_description d
+     WHERE d.variant_accession = vs.variant_accession) AS variant_description,
+    (SELECT MAX(d.variant_description) FROM dgva.variant_description d
+     WHERE d.variant_accession = vs.variant_accession) AS variant_description_max,
+    (SELECT MIN(cl.clinical_significance) FROM dgva.variant_call_clin_signif cl
+     WHERE cl.variant_call_accession = vs.variant_accession) AS clinical_significance,
+    (SELECT MIN(o.variant_call_origin) FROM dgva.variant_call_origin o
+     WHERE o.variant_call_accession = vs.variant_accession) AS variant_origin,
+    (SELECT MIN(pd.variant_call_pheno_description) FROM dgva.variant_call_pheno_description pd
+     WHERE pd.variant_call_accession = vs.variant_accession) AS phenotype_description,
+    (SELECT MIN(a.variant_attribute_value) FROM dgva.variant_attribute a
+     WHERE a.variant_accession = vs.variant_accession AND a.variant_attribute_name = 'insertion_length')
+        AS submitted_length,
+    (SELECT MAX(a.variant_attribute_value) FROM dgva.variant_attribute a
+     WHERE a.variant_accession = vs.variant_accession AND a.variant_attribute_name = 'insertion_length')
+        AS submitted_length_max,
+    (SELECT MIN(a.variant_attribute_value) FROM dgva.variant_attribute a
+     WHERE a.variant_accession = vs.variant_accession AND a.variant_attribute_name = 'log2_value') AS log2_ratio,
+    (SELECT MAX(a.variant_attribute_value) FROM dgva.variant_attribute a
+     WHERE a.variant_accession = vs.variant_accession AND a.variant_attribute_name = 'log2_value') AS log2_ratio_max,
+    (SELECT MIN(a.variant_attribute_value) FROM dgva.variant_attribute a
+     WHERE a.variant_accession = vs.variant_accession AND a.variant_attribute_name = 'support_count')
+        AS support_count,
+    (SELECT MAX(a.variant_attribute_value) FROM dgva.variant_attribute a
+     WHERE a.variant_accession = vs.variant_accession AND a.variant_attribute_name = 'support_count')
+        AS support_count_max,
+    (SELECT MIN(a.variant_attribute_value) FROM dgva.variant_attribute a
+     WHERE a.variant_accession = vs.variant_accession AND a.variant_attribute_name = 'is_low_quality')
+        AS low_quality
 FROM dgva.variant_study vs
     JOIN dgva.variant_placement p ON p.variant_study_id = vs.variant_study_id
     LEFT JOIN dgva.variant_placement_method m ON m.variant_placement_id = p.variant_placement_id

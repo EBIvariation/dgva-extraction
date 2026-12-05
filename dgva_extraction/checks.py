@@ -201,3 +201,39 @@ def gaps_summary(rows: List[dict]):
         lines.append(f'| `{column}` | {sum(number(row, column) for row in rows)} | {studies or "none"} | '
                      f'{table} | {count} |')
     return lines
+
+
+# Ticket 20, step "annotations". Columns of annotations_per_study.tsv: the variant annotations.
+ANNOTATION_COLUMNS = (
+    'study_accession', 'calls', 'regions', 'variants_with_submitter_id', 'variants_with_description',
+    'variants_with_disagreeing_descriptions', 'variants_with_submitted_length', 'variants_with_log2_ratio',
+    'variants_with_support_count', 'variants_with_low_quality', 'variants_with_disagreeing_attributes',
+    'variants_with_other_attributes', 'calls_with_clinical_significance', 'calls_with_origin', 'calls_somatic',
+    'calls_with_phenotype', 'phenotype_links', 'calls_with_phenotype_description', 'calls_with_external_links',
+    'external_links', 'invalid_external_links', 'calls_with_sequence_links', 'sequence_links',
+    'invalid_sequence_links', 'calls_with_breakpoint_order', 'calls_with_allele_count', 'calls_with_allele_number',
+    'calls_with_disagreeing_allele_counts',
+)
+# Fields that fail the study in the reader when non-zero.
+ANNOTATION_FAILING = ('variants_with_disagreeing_descriptions', 'variants_with_disagreeing_attributes',
+               'calls_with_disagreeing_allele_counts')
+
+
+def annotations_summary(rows: List[dict]):
+    """Ticket 20: totals per variant annotation, and the studies that carry it."""
+    def number(row, column):
+        return int(row.get(column) or 0)
+
+    lines = [f'- {len(rows)} studies; {sum(number(row, "calls") for row in rows)} calls, '
+             f'{sum(number(row, "regions") for row in rows)} regions (withdrawn variants left out).',
+             f'- Fields that fail a study when non-zero: {", ".join(f"`{column}`" for column in ANNOTATION_FAILING)}.',
+             '- `variants_with_other_attributes`: attributes other than the four the reader writes (none on '
+             '2026-12-04); not read, so lost if non-zero.', '',
+             '| Field | Total | Studies |', '|---|---|---|']
+    for column in ANNOTATION_COLUMNS[3:]:
+        carrying = sorted((row for row in rows if number(row, column)), key=lambda row: -number(row, column))
+        studies = ', '.join(f'{row["study_accession"]} ({number(row, column)})' for row in carrying[:5])
+        if len(carrying) > 5:
+            studies += f' and {len(carrying) - 5} more'
+        lines.append(f'| `{column}` | {sum(number(row, column) for row in rows)} | {studies or "none"} |')
+    return lines

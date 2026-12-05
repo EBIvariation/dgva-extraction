@@ -242,7 +242,7 @@
   number: .
   type: Integer
   description: 'Order of the mutation within a complex event'
-  source: 'VAR_PLAC_MUTATION_ORDER, LINKED_VARIANT_MUTATION_ORDER (gap rows 52, 114); 369 rows'
+  source: 'VAR_PLAC_MUTATION_ORDER, LINKED_VARIANT_MUTATION_ORDER (gap rows 52, 114); 369 rows. Also LINKED_VAR_BREAKPOINT_ORDER, the same notion for complex rearrangements (nstd133, estd236), except the orders that carry no information (ticket 20, decided 2026-12-05)'
   reserved: false
   status: agreed
   sprint: 4
@@ -301,8 +301,8 @@
   field: INFO
   number: .
   type: String
-  description: 'Phenotype(s) associated with the variant by the submitter'
-  source: 'Phenotype tables (docs/edge-cases.md, section 4c)'
+  description: 'Phenotype(s) associated with the variant by the submitter, as database:identifier (HP, MeSH, OMIM, MedGen, Orphanet, MONDO, DO)'
+  source: 'VARIANT_CALL_PHENOTYPE -> PHENOTYPE_CV (ticket 20; decided 2026-12-04)'
   reserved: false
   status: agreed
   sprint: 4
@@ -311,8 +311,8 @@
   field: INFO
   number: .
   type: String
-  description: 'Links to the variant in external databases'
-  source: 'Dbxref and support link tables (docs/edge-cases.md, section 4c)'
+  description: 'Links to the variant in external databases, as database:identifier'
+  source: 'VARIANT_CALL_EXT_LINK -> EXTERNAL_LINK, links flagged INVALID included (ticket 20; decided 2026-12-04). The supporting sequence links have their own keys, one per sequence type'
   reserved: false
   status: agreed
   sprint: 4
@@ -322,7 +322,7 @@
   number: .
   type: String
   description: 'Clinical significance of the variant'
-  source: 'Clinical significance tables (docs/edge-cases.md, section 4c). Community name (ClinVar, dbVar) kept rather than a long one, so that tools recognise it'
+  source: 'VARIANT_CALL_CLIN_SIGNIF (one per call). Written in ClinVar style, spaces as underscores (Likely_pathogenic), decided 2026-12-04. Community name (ClinVar, dbVar) kept rather than a long one, so that tools recognise it'
   reserved: false
   status: agreed
   sprint: 4
@@ -352,8 +352,118 @@
   number: 0
   type: Flag
   description: 'Somatic mutation (for cancer genomics)'
-  source: 'Variant origin, when somatic (docs/edge-cases.md, section 4c)'
+  source: 'VARIANT_CALL_ORIGIN = Somatic, written as well as VARIANT_ORIGIN for tools that read it (decided 2026-12-04)'
   reserved: true
+  status: agreed
+  sprint: 4
+
+- key: VARIANT_ORIGIN
+  field: INFO
+  number: 1
+  type: String
+  description: 'Origin of the variant as submitted (Germline, Somatic, de novo, Maternal, Paternal, Present in both parents, Not tested, Tested - inconclusive)'
+  source: 'VARIANT_CALL_ORIGIN (one per call; ticket 20, decided 2026-12-04)'
+  reserved: false
+  status: agreed
+  sprint: 4
+
+- key: PHENOTYPE_DESCRIPTION
+  field: INFO
+  number: 1
+  type: String
+  description: 'Free-text description of the phenotype associated with the variant by the submitter'
+  source: 'VARIANT_CALL_PHENO_DESCRIPTION (one per call; ticket 20, decided 2026-12-04)'
+  reserved: false
+  status: agreed
+  sprint: 4
+
+- key: EVIDENCE_SEQUENCE_LINKS
+  field: INFO
+  number: .
+  type: String
+  description: 'Sequences (traces, clones, GenBank records) given as evidence for the variant, as database:identifier'
+  source: 'VAR_CALL_SUPPORT_EXT_LINK, sequence type evidence_seq (ticket 20, decided 2026-12-04)'
+  reserved: false
+  status: agreed
+  sprint: 4
+
+- key: SUPPORTING_SEQUENCE_LINKS
+  field: INFO
+  number: .
+  type: String
+  description: 'Sequences (clones, traces) supporting the variant, as database:identifier'
+  source: 'VAR_CALL_SUPPORT_EXT_LINK, sequence type support_seq (ticket 20, decided 2026-12-04)'
+  reserved: false
+  status: agreed
+  sprint: 4
+
+- key: VARIANT_SEQUENCE_LINKS
+  field: INFO
+  number: .
+  type: String
+  description: 'Records of the variant sequence itself (for example the inserted sequence), as database:identifier'
+  source: 'VAR_CALL_SUPPORT_EXT_LINK, sequence type variant_seq (ticket 20, decided 2026-12-04)'
+  reserved: false
+  status: agreed
+  sprint: 4
+
+- key: INNER_FLANK_5_PRIME_LINKS
+  field: INFO
+  number: .
+  type: String
+  description: 'Markers (probes, SNPs) flanking the variant on its 5-prime side, inside the outer boundary, as database:identifier'
+  source: 'VAR_CALL_SUPPORT_EXT_LINK, sequence type 5_inner_flank (ticket 20, decided 2026-12-04)'
+  reserved: false
+  status: agreed
+  sprint: 4
+
+- key: INNER_FLANK_3_PRIME_LINKS
+  field: INFO
+  number: .
+  type: String
+  description: 'Markers (probes, SNPs) flanking the variant on its 3-prime side, inside the outer boundary, as database:identifier'
+  source: 'VAR_CALL_SUPPORT_EXT_LINK, sequence type 3_inner_flank (ticket 20, decided 2026-12-04)'
+  reserved: false
+  status: agreed
+  sprint: 4
+
+- key: SUBMITTED_VARIANT_LENGTH
+  field: INFO
+  number: 1
+  type: Integer
+  description: 'Length of the variant as submitted, sign kept (some deletions are given as negative lengths)'
+  source: 'VARIANT_ATTRIBUTE insertion_length, which holds the submitted length of calls of every type (ticket 20, decided 2026-12-04). On insertions it also gives SVLEN'
+  reserved: false
+  status: agreed
+  sprint: 4
+
+- key: LOG2_RATIO
+  field: INFO
+  number: 1
+  type: Float
+  description: 'Log2 ratio of the signal (array CGH), as submitted'
+  source: 'VARIANT_ATTRIBUTE log2_value (ticket 20, decided 2026-12-04)'
+  reserved: false
+  status: agreed
+  sprint: 4
+
+- key: SUPPORT_COUNT
+  field: INFO
+  number: 1
+  type: Integer
+  description: 'Number of supporting probes, markers or reads, as submitted (the unit depends on the method)'
+  source: 'VARIANT_ATTRIBUTE support_count (ticket 20, decided 2026-12-04). Not DP: 16 of its 18 studies are array studies'
+  reserved: false
+  status: agreed
+  sprint: 4
+
+- key: LOW_QUALITY
+  field: INFO
+  number: 0
+  type: Flag
+  description: 'The submitter marked the variant as low quality'
+  source: 'VARIANT_ATTRIBUTE is_low_quality = 1 (ticket 20, decided 2026-12-04: an INFO flag, not a FILTER)'
+  reserved: false
   status: agreed
   sprint: 4
 

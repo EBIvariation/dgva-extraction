@@ -30,11 +30,15 @@ def placement_row(placement_id, accession, chromosome='1', start=100, stop=200, 
         'placement_mutation_order': None, 'call_sequence': None, 'call_repeat_count': None,
         'region_repeat_counts': None, 'region_repeat_motif': None, 'parent_mutation_order': None,
         'region_reference_repeat_count': None,
+        'submitter_variant_id': None, 'variant_description': None, 'clinical_significance': None,
+        'variant_origin': None, 'phenotype_description': None, 'submitted_length': None, 'log2_ratio': None,
+        'support_count': None, 'low_quality': None,
     }
     row.update(overrides)
     # Tests give one zygosity or copy number; the query's MAX equals its MIN unless a test says otherwise.
-    for column in ('zygosity', 'copy_number', 'region_reference_repeat_count'):
-        if column in overrides and f'{column}_max' not in overrides:
+    for column in ('zygosity', 'copy_number', 'region_reference_repeat_count', 'variant_description',
+                   'submitted_length', 'log2_ratio', 'support_count'):
+        if f'{column}_max' not in overrides:
             row[f'{column}_max'] = row[column]
     for what in ('sample', 'sampleset'):
         if overrides.get(f'{what}_name') and f'{what}_links' not in overrides:
@@ -57,13 +61,17 @@ DEFAULT_EXPERIMENTS = (experiment_row(1),)
 class FakeDatabase:
     def __init__(self, records=(), translocations=(), side_list=(), multi_placements=(),
                  experiments=DEFAULT_EXPERIMENTS, call_samples=(), taxonomy_id=9606, multi_links=(),
-                 allele_frequencies=()):
+                 allele_frequencies=(), phenotypes=(), external_links=(), sequence_links=(), allele_counts=(),
+                 breakpoint_orders=()):
         self.results = {'study_records': list(records), 'translocation_regions': list(translocations),
                         'study_side_list': list(side_list), 'multi_placement_variants': list(multi_placements),
                         'study_experiments': list(experiments), 'study_call_samples': list(call_samples),
                         'assembly_taxonomy': [{'assembly_taxonomy_id': taxonomy_id}],
                         'study_multi_link_calls': list(multi_links),
-                        'study_allele_frequencies': list(allele_frequencies)}
+                        'study_allele_frequencies': list(allele_frequencies),
+                        'study_phenotypes': list(phenotypes), 'study_external_links': list(external_links),
+                        'study_sequence_links': list(sequence_links), 'study_allele_counts': list(allele_counts),
+                        'study_breakpoint_orders': list(breakpoint_orders)}
         self.calls = []
 
     def stream(self, name, binds):
@@ -625,3 +633,156 @@ def test_repeat_values_that_cannot_be_read_fail_the_study(overrides, message):
     accession = 'essv1' if 'call_repeat_count' in overrides else 'esv1'
     with pytest.raises(ExtractionError, match=message):
         read([placement_row(1, accession, so_term='short_tandem_repeat', **overrides)])
+
+
+# --- Variant annotations (ticket 20) ---
+
+def test_submitter_id_description_and_attributes():
+    _, [record] = read([placement_row(1, 'essv1', submitter_variant_id=' var_17 ', variant_description=' Gain ',
+                                      submitted_length='-1337', log2_ratio='-0.41', support_count='12',
+                                      low_quality='1')])
+    assert record.info['SUBMITTER_VARIANT_ID'] == 'var_17'
+    assert record.info['DESCRIPTION'] == 'Gain'
+    assert record.info['SUBMITTED_VARIANT_LENGTH'] == -1337
+    assert record.info['LOG2_RATIO'] == -0.41
+    assert record.info['SUPPORT_COUNT'] == 12
+    assert record.info['LOW_QUALITY'] is True
+
+
+def test_region_gets_the_variant_fields_but_not_the_call_fields():
+    _, [record] = read([placement_row(1, 'esv1', submitter_variant_id='r1', low_quality='1',
+                                      clinical_significance='Pathogenic', variant_origin='Germline')])
+    assert record.info['SUBMITTER_VARIANT_ID'] == 'r1' and record.info['LOW_QUALITY'] is True
+    assert 'CLNSIG' not in record.info and 'VARIANT_ORIGIN' not in record.info
+
+
+@pytest.mark.parametrize('overrides, message', [
+    ({'variant_description': 'a', 'variant_description_max': 'b'}, 'several descriptions that disagree'),
+    ({'submitted_length': '10', 'submitted_length_max': '12'}, 'several submitted lengths that disagree'),
+    ({'submitted_length': '1.5'}, 'is not an integer'),
+    ({'support_count': 'ten'}, 'is not an integer'),
+    ({'log2_ratio': 'high'}, 'is not a number'),
+    ({'low_quality': '0'}, 'is not 1'),
+])
+def test_attribute_values_that_cannot_be_written_fail_the_study(overrides, message):
+    with pytest.raises(ExtractionError, match=message):
+        read([placement_row(1, 'essv1', **overrides)])
+
+
+@pytest.mark.parametrize('submitted, written', [
+    ('Likely pathogenic', ['Likely_pathogenic']),
+    ('Uncertain significance', ['Uncertain_significance']),
+    ('not provided', ['not_provided']),
+    ('Pathogenic', ['Pathogenic']),
+])
+def test_clinical_significance_is_written_in_clinvar_style(submitted, written):
+    _, [record] = read([placement_row(1, 'essv1', clinical_significance=submitted)])
+    assert record.info['CLNSIG'] == written
+
+
+@pytest.mark.parametrize('origin, somatic', [('Somatic', True), ('de novo', False), ('Tested - inconclusive', False)])
+def test_origin_is_written_and_somatic_also_as_the_flag(origin, somatic):
+    _, [record] = read([placement_row(1, 'essv1', variant_origin=origin)])
+    assert record.info['VARIANT_ORIGIN'] == origin
+    assert record.info.get('SOMATIC', False) is somatic
+
+
+def test_phenotypes_are_database_references_and_the_description_is_kept():
+    database = FakeDatabase([placement_row(1, 'essv1', phenotype_description='Celiac disease')],
+                            phenotypes=[{'accession': 'essv1', 'database_name': 'HP', 'database_id': '0001250'},
+                                        {'accession': 'essv1', 'database_name': 'MeSH', 'database_id': 'D002524'},
+                                        {'accession': 'essv1', 'database_name': 'HP', 'database_id': 'HP:0000003'}])
+    [record] = list(StudyReader(database, 'nstd37', 'GCA_1').records())
+    assert record.info['PHENOTYPE'] == ['HP:0001250', 'MeSH:D002524', 'HP:0000003']
+    assert record.info['PHENOTYPE_DESCRIPTION'] == 'Celiac disease'
+
+
+def test_links_go_to_one_key_per_kind_and_invalid_ones_are_kept_and_counted():
+    database = FakeDatabase(
+        [placement_row(1, 'essv1')],
+        external_links=[{'accession': 'essv1', 'database_name': 'ClinVar', 'database_id': 'SCV000584789',
+                         'invalid': 1},
+                        {'accession': 'essv1', 'database_name': 'PubMed', 'database_id': '20016485', 'invalid': 0}],
+        sequence_links=[{'accession': 'essv1', 'sequence_type': '5_inner_flank', 'database_name': 'dbSNP',
+                         'database_id': 'rs13072188', 'invalid': 0},
+                        {'accession': 'essv1', 'sequence_type': '3_inner_flank', 'database_name': 'dbSNP',
+                         'database_id': 'rs6786950', 'invalid': 0},
+                        {'accession': 'essv1', 'sequence_type': 'evidence_seq', 'database_name': 'TRACE',
+                         'database_id': "TRACE_NAME='96919121' AND NCBI_PROJECT_ID=29893", 'invalid': 1}])
+    reader = StudyReader(database, 'nstd30', 'GCA_1')
+    [record] = list(reader.records())
+    assert record.info['EXTERNAL_LINKS'] == ['ClinVar:SCV000584789', 'PubMed:20016485']
+    assert record.info['INNER_FLANK_5_PRIME_LINKS'] == ['dbSNP:rs13072188']
+    assert record.info['INNER_FLANK_3_PRIME_LINKS'] == ['dbSNP:rs6786950']
+    assert record.info['EVIDENCE_SEQUENCE_LINKS'] == ["TRACE:TRACE_NAME='96919121' AND NCBI_PROJECT_ID=29893"]
+    assert reader.counts['invalid_external_links'] == 1 and reader.counts['invalid_evidence_sequence_links'] == 1
+
+
+def test_unknown_sequence_type_fails_the_study():
+    database = FakeDatabase([placement_row(1, 'essv1')],
+                            sequence_links=[{'accession': 'essv1', 'sequence_type': 'probe_seq', 'database_name': 'X',
+                                             'database_id': '1', 'invalid': 0}])
+    with pytest.raises(ExtractionError, match="'probe_seq' has no INFO key"):
+        list(StudyReader(database, 'nstd1', 'GCA_1').records())
+
+
+def test_allele_count_and_number_and_their_duplicates():
+    rows = [{'accession': 'essv1', 'key_name': 'AC', 'value': 3}, {'accession': 'essv1', 'key_name': 'AN', 'value': 400}]
+    [record] = list(StudyReader(FakeDatabase([placement_row(1, 'essv1')], allele_counts=rows), 'nstd134',
+                                'GCA_1').records())
+    assert (record.info['AC'], record.info['AN']) == ([3], 400)
+    rows.append({'accession': 'essv1', 'key_name': 'AC', 'value': 4})
+    with pytest.raises(ExtractionError, match='several AC values that disagree'):
+        list(StudyReader(FakeDatabase([placement_row(1, 'essv1')], allele_counts=rows), 'nstd134',
+                         'GCA_1').records())
+
+
+def breakpoint_order(call, region, order, submitter_id='DGAP127_1', calls_in_region=3):
+    return {'accession': call, 'parent_accession': region, 'breakpoint_order': order,
+            'submitter_variant_id': submitter_id, 'calls_in_region': calls_in_region}
+
+
+def parent_rows(accession, *parents):
+    return [placement_row(1, accession, parent_accession=parent, parent_in_study=1) for parent in parents]
+
+
+def test_breakpoint_order_within_a_complex_region_is_written_as_the_mutation_order():
+    database = FakeDatabase(parent_rows('nssv1', 'nsv2', 'nsv1'), breakpoint_orders=[breakpoint_order('nssv1', 'nsv2', 7)])
+    [record] = list(StudyReader(database, 'nstd133', 'GCA_1').records())
+    assert record.parents == ('nsv1', 'nsv2')
+    assert record.info['MUTATION_ORDER'] == [None, 7]
+
+
+def test_breakpoint_orders_that_are_the_submitter_id_number_are_left_out():
+    orders = [breakpoint_order('essv1', 'esv1', 97, submitter_id='variant_call_97'),
+              breakpoint_order('essv2', 'esv1', 98, submitter_id='variant_call_98')]
+    database = FakeDatabase(parent_rows('essv1', 'esv1'), breakpoint_orders=orders)
+    reader = StudyReader(database, 'estd212', 'GCA_1')
+    [record] = list(reader.records())
+    assert 'MUTATION_ORDER' not in record.info
+    assert reader.counts['breakpoint_order_left_out_submitter_id_number'] == 2
+
+
+def test_breakpoint_order_of_a_single_call_region_is_left_out():
+    database = FakeDatabase(parent_rows('nssv1', 'nsv1'),
+                            breakpoint_orders=[breakpoint_order('nssv1', 'nsv1', 1, submitter_id='t1x', calls_in_region=1)])
+    reader = StudyReader(database, 'nstd115', 'GCA_1')
+    [record] = list(reader.records())
+    assert 'MUTATION_ORDER' not in record.info
+    assert reader.counts['breakpoint_order_left_out_single_call_region'] == 1
+
+
+def test_mutation_and_breakpoint_orders_that_differ_fail_the_study():
+    rows = [placement_row(1, 'essv1', parent_accession='esv1', parent_in_study=1, parent_mutation_order=2)]
+    database = FakeDatabase(rows, breakpoint_orders=[breakpoint_order('essv1', 'esv1', 3)])
+    with pytest.raises(ExtractionError, match='a mutation order and a breakpoint order that differ'):
+        list(StudyReader(database, 'estd192', 'GCA_1').records())
+
+
+def test_translocation_region_keeps_its_submitter_id_and_description():
+    rows = [placement_row(2, 'nssv2', chromosome='1', start=500, stop=500)]
+    translocation = dict(translocation_row('nsv9', 'nssv2', '1', 500, 500, 2), submitter_variant_id='t(5;18)',
+                         variant_description='Balanced', variant_description_max='Balanced')
+    _, records = read(rows, study='nstd83', translocations=[translocation])
+    assert records[1].info == {'REGION_ASSERTION_METHOD': 'Merging', 'SUBMITTER_VARIANT_ID': 't(5;18)',
+                               'DESCRIPTION': 'Balanced'}

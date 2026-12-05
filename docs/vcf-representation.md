@@ -60,7 +60,7 @@ long, descriptive name; no key for a value encoded elsewhere. `etc/vcf_keys.yaml
 | Key | Field | Number | Type | Reserved (4.4) | Source | Sprint |
 |---|---|---|---|---|---|---|
 | `END` | INFO | 1 | Integer | yes | stop (or outer/inner stop); `POS` for insertions | 3 |
-| `SVLEN` | INFO | A | Integer | yes | stop − start + 1; `.` for insertions and the alleles the file defines | 3 |
+| `SVLEN` | INFO | A | Integer | yes | stop − start + 1; for insertions, the submitted length (`insertion_length`) where there is one, else `.`; `.` for the alleles the file defines | 3 and 4 |
 | `IMPRECISE` | INFO | 0 | Flag | yes | any CI bound not 0 | 3 |
 | `CIPOS`, `CIEND` | INFO | 2 | Integer | yes | `CIPOS*`/`CIEND*`, else `CI_START`/`CI_STOP`, else inner/outer | 3 |
 | `SVCLAIM` | INFO | A | String | yes | `D` by default, which copy number gain/loss also imply (point 2 below) | 3 |
@@ -78,13 +78,20 @@ long, descriptive name; no key for a value encoded elsewhere. `etc/vcf_keys.yaml
 | `RUC`, `RUS` | INFO | A, . | Float, String | yes | repeat counts and motifs (`nstd128`) | 4 |
 | `REFERENCE_REPEAT_COUNT` | INFO | 1 | Float | no | the region's reference repeat count, left out of its ALT alleles (`nstd128`) | 4 |
 | `HGVS`, `CYTOBAND` | INFO | ., 1 | String | no | `VARIANT_PLACEMENT_HGVS`, `VARIANT_PLACEMENT_CYTOBAND` | 4 |
-| `MUTATION_ORDER` | INFO | . | Integer | no | `VAR_PLAC_MUTATION_ORDER` (369 rows) | 4 |
+| `MUTATION_ORDER` | INFO | . | Integer | no | `VAR_PLAC_MUTATION_ORDER` (369 rows), `LINKED_VARIANT_MUTATION_ORDER`, and `LINKED_VAR_BREAKPOINT_ORDER` where it carries information (`nstd133`, `estd236`) | 4 |
 | `PLACEMENT_ALT_STATUS` | INFO | 1 | String | no | `VARIANT_PLACEMENT_ALT_STATUS` (`nstd19` only); not a repeat of the rank (point 5) | 4 |
 | `VALIDATION_RESULT` | INFO | . | String | no | `<experiment description ID>:<result>` (`Pass`, `Fail`, `Inconclusive`), one per validation; replaces the reserved `VALIDATED` (point 5) | 4 |
 | `SUBMITTED_SEQUENCE` | INFO | 1 | String | no | a sequence that is not an allele (gap row 89) | 4 |
-| `SUBMITTER_VARIANT_ID`, `DESCRIPTION`, `PHENOTYPE`, `EXTERNAL_LINKS` | INFO | 1, 1, ., . | String | no | `edge-cases.md` section 4c | 4 |
-| `CLNSIG` | INFO | . | String | no | clinical significance; the ClinVar/dbVar name, kept so that tools recognise it | 4 |
-| `AC`, `AN`, `SOMATIC` | INFO | A, 1, 0 | Integer, Integer, Flag | yes | `edge-cases.md` section 4c | 4 |
+| `SUBMITTER_VARIANT_ID`, `DESCRIPTION` | INFO | 1 | String | no | `VARIANT_STUDY.SUBMITTER_VARIANT_ID`, `VARIANT_DESCRIPTION` (calls and regions) | 4 (ticket 20) |
+| `CLNSIG` | INFO | . | String | no | `VARIANT_CALL_CLIN_SIGNIF`, ClinVar style (`Likely_pathogenic`); the ClinVar/dbVar name, kept so that tools recognise it | 4 (ticket 20) |
+| `VARIANT_ORIGIN` | INFO | 1 | String | no | `VARIANT_CALL_ORIGIN` as submitted (`Germline`, `de novo`, `Tested - inconclusive`…) | 4 (ticket 20) |
+| `SOMATIC` | INFO | 0 | Flag | yes | origin `Somatic`, as well as `VARIANT_ORIGIN=Somatic` | 4 (ticket 20) |
+| `PHENOTYPE`, `PHENOTYPE_DESCRIPTION` | INFO | ., 1 | String | no | `VARIANT_CALL_PHENOTYPE` → `PHENOTYPE_CV` as `<database>:<ID>` (`HP:0001250`, `MeSH:D002524`, `OMIM:106210`); `VARIANT_CALL_PHENO_DESCRIPTION` | 4 (ticket 20) |
+| `EXTERNAL_LINKS` | INFO | . | String | no | `VARIANT_CALL_EXT_LINK` → `EXTERNAL_LINK` as `<database>:<ID>` (`ClinVar:SCV000584789`) | 4 (ticket 20) |
+| `EVIDENCE_SEQUENCE_LINKS`, `SUPPORTING_SEQUENCE_LINKS`, `VARIANT_SEQUENCE_LINKS`, `INNER_FLANK_5_PRIME_LINKS`, `INNER_FLANK_3_PRIME_LINKS` | INFO | . | String | no | `VAR_CALL_SUPPORT_EXT_LINK`, one key per sequence type (`evidence_seq`, `support_seq`, `variant_seq`, `5_inner_flank`, `3_inner_flank`) | 4 (ticket 20) |
+| `SUBMITTED_VARIANT_LENGTH` | INFO | 1 | Integer | no | `VARIANT_ATTRIBUTE` `insertion_length`: the submitted length of calls of every type, sign kept | 4 (ticket 20) |
+| `LOG2_RATIO`, `SUPPORT_COUNT`, `LOW_QUALITY` | INFO | 1, 1, 0 | Float, Integer, Flag | no | `VARIANT_ATTRIBUTE` `log2_value`, `support_count`, `is_low_quality` | 4 (ticket 20) |
+| `AC`, `AN` | INFO | A, 1 | Integer | yes | `ALLELE_COUNT`, `ALLELE_NUMBER` (duplicate rows removed) | 4 (ticket 20) |
 | `GT` | FORMAT | 1 | String | yes | zygosity of the call's sample and the species' ploidy (rule 4) | 4 |
 | `CN` | FORMAT | 1 | Float | yes | copy number of the call's sample | 4 |
 
@@ -96,6 +103,37 @@ metadata), the validation experiment (metadata). Old names: `TYPESOID` → `VC`,
 
 Header lines and INFO keys are written in the order of `vcf_keys.yaml`, and only the keys that a VCF uses are in its
 header.
+
+### Variant annotations (sprint 4, ticket 20; decided 2026-12-04)
+
+- **Links flagged `INVALID`** in `EXTERNAL_LINK` are written like the others. They are submitted data, and the flag's
+  meaning is undocumented (probably a curator's mark that the link didn't resolve).
+  `checks --step annotations` counts them for the DGVa JSON (ticket 21).
+- **Supporting sequence links** get one key per sequence type, because the type says what the link proves. They
+  should later inform `SVCLAIM`: evidence that spans a junction (traces, clones) points to `J` (`edge-cases.md`,
+  section 1b).
+- **`insertion_length`** is, in practice, the submitted length of calls of every type: 59% of a 0.1% sample are on
+  deletions. Some deletions give it as negative (VCF 4.2 `SVLEN` style). It is written as `SUBMITTED_VARIANT_LENGTH`
+  everywhere, sign kept. On insertions, whose length the coordinates can't give, it also fills `SVLEN` with its
+  absolute value, as dbVar does.
+- **`support_count`** is not `DP`: 16 of its 18 studies are array studies (probes or markers). Only `nstd31` and
+  `nstd39` call from read depth, and even there the unit isn't given.
+- **`is_low_quality`** is an INFO flag, not a `FILTER`: tools keep the records by default.
+- **Origin:** `VARIANT_ORIGIN` always, and the reserved `SOMATIC` flag as well on somatic calls, for tools that read
+  it.
+- **Clinical significance** is written ClinVar style, spaces as underscores (`Likely pathogenic` →
+  `Likely_pathogenic`), so that tools that parse ClinVar's `CLNSIG` read it.
+- **Phenotypes:** `<database>:<ID>` in the database's own name (`HP`, `MeSH`, `OMIM`, `MedGen`, `Orphanet`, `MONDO`,
+  `DO`); an ID that already carries its prefix is not prefixed again. Terms flagged `INVALID` in `PHENOTYPE_CV` are
+  kept.
+- **Several values that disagree** fail the study: descriptions, attributes, and `AC`/`AN` beyond their known duplicate
+  rows. Clinical significance, origin and phenotype description have one row per call (whole tables, 2026-12-04).
+- **No data, so nothing written:** `VARIANT_EVENT` (event ID), `VARIANT_CALL_MODE_OF_INHERIT` and `VARIANT_MATE` are
+  empty (exact counts, 2026-12-04); no load ever inserted into them. Translocations given with one placement therefore
+  stay `<TRA>`: no mate can be found in the database. The only mates ever submitted are in a 2015 `estd192` file that
+  the 2018 reload replaced.
+- **Already read:** the strand and the `From`/`To` breakpoint order of placements, which give the breakend pairs
+  (point 4). Strand needs no key elsewhere.
 
 ## Record rules
 
@@ -363,9 +401,17 @@ Profiled on the whole database on 2026-12-04 before deciding (ad hoc read-only q
   `HGVS` is left out when it is the placeholder `NOT_GIVEN`: 7,880,582 of the table's 50.7 M rows (all of
   `nstd128`'s regions), counted 2026-12-04. The rest are `accession:g.` names (42.8 M) and 28,607 others, such as
   `GPC_` patch accessions and two-allele `[…];[…]` names, written as they are.
-- **`MUTATION_ORDER`** (`estd192` only):
-  - on a call, its order within each parent region (`LINKED_VARIANT_MUTATION_ORDER`), one value per region in the
-    order of `PARENT_REGION_ACCESSION`, `.` where a region gives none;
+- **`MUTATION_ORDER`** (`estd192`; `nstd133` and `estd236` since ticket 20):
+  - on a call, its order within each parent region, one value per region in the order of `PARENT_REGION_ACCESSION`,
+    `.` where a region gives none. It comes from `LINKED_VARIANT_MUTATION_ORDER` (`estd192`) or
+    `LINKED_VAR_BREAKPOINT_ORDER`, the same notion for complex rearrangements: the order of the junction calls in their
+    complex chromosomal rearrangement region, 1…n (merged on 2026-12-05). Two different orders for one region fail the
+    study. `LINKED_VAR_BREAKPOINT_ORDER` is left out where it carries no information. In `estd212`, `estd216` and
+    `estd206` (72,972 calls), every order is the trailing number of the call's submitter ID (`variant_call_97` → 97),
+    already in `SUBMITTER_VARIANT_ID`. In single-call regions (`nstd115`, 29,142), it is always 1.
+  - It is not related to `MATEID`, which joins the two breakends of one call (from the placements' `From`/`To`).
+    `EVENT` on a junction call is the call's own accession, so an `EVENT_ORDER` would read as an order within the
+    call;
   - on a region placement, the placement's own order (`VAR_PLAC_MUTATION_ORDER`). That table also names the call
     the placement mirrors; the call accession is not written. Both on one record fails the study.
 - **`SUBMITTED_VARIANT_TYPE`:** written when the submitted type differs from DGVa's beyond case, spaces, `_` and

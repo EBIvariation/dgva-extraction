@@ -756,3 +756,42 @@ def test_statistics_count_how_sequences_were_written(builder, tmp_path):
     rows = writer.statistics.rows()
     assert ('submitted_sequence', 'deleted_sequence_allele', 1) in rows
     assert ('submitted_sequence', 'submitted_sequence_info', 1) in rows
+
+
+# --- Submitted length (ticket 20) ---
+
+@pytest.mark.parametrize('so_term, length, svlen', [
+    ('insertion', 350, '350'),                    # no length from the coordinates: the submitted one
+    ('mobile-element insertion', -350, '350'),
+    ('deletion', -1337, '20'),                    # from the coordinates; the submitted value is kept beside it
+    ('translocation', 40, '.'),                   # an allele the file defines has no length
+])
+def test_svlen_of_an_insertion_comes_from_the_submitted_length(builder, so_term, length, svlen):
+    line = builder.build(call('essv1', so_term, '1', 21, 40, info={'SUBMITTED_VARIANT_LENGTH': length}))
+    info = dict(line.info)
+    assert info['SVLEN'] == svlen
+    assert info['SUBMITTED_VARIANT_LENGTH'] == str(length)
+
+
+def test_vcf_with_the_ticket_20_fields_is_valid(genome, tmp_path):
+    info = {'SUBMITTER_VARIANT_ID': 'var 17', 'DESCRIPTION': 'Gain; seen twice, in 2 = 3 families',
+            'CLNSIG': ['Likely_pathogenic'], 'VARIANT_ORIGIN': 'Tested - inconclusive', 'SOMATIC': True,
+            'PHENOTYPE': ['HP:0001250', 'MeSH:D002524'],
+            'PHENOTYPE_DESCRIPTION': 'Developmental delay AND/OR other significant developmental anomalies',
+            'EXTERNAL_LINKS': ['ClinVar:SCV000584789', 'PubMed:20016485'],
+            'EVIDENCE_SEQUENCE_LINKS': ["TRACE:TRACE_NAME='96919121' AND NCBI_PROJECT_ID=29893"],
+            'INNER_FLANK_5_PRIME_LINKS': ['dbSNP:rs13072188'], 'SUBMITTED_VARIANT_LENGTH': -20,
+            'LOG2_RATIO': -0.41, 'SUPPORT_COUNT': 12, 'LOW_QUALITY': True, 'AC': [3], 'AN': 400}
+    records = [call('essv1', 'deletion', '1', 21, 40, info=info),
+               call('essv2', 'insertion', '1', 50, 50, info={'SUBMITTED_VARIANT_LENGTH': 350}),
+               region('esv3', 'copy_number_loss', '1', 60, 70, parents=(), info={'MUTATION_ORDER': [None, 7]})]
+    write_vcf(genome, tmp_path / 'test.vcf', records, samples=())
+    lines = data_lines(tmp_path / 'test.vcf')
+    written = info_dict(lines[0][7])
+    assert written['DESCRIPTION'] == 'Gain%3B seen twice%2C in 2 %3D 3 families'
+    assert written['EVIDENCE_SEQUENCE_LINKS'] == "TRACE:TRACE_NAME%3D'96919121' AND NCBI_PROJECT_ID%3D29893"
+    assert 'LOW_QUALITY' in written and 'SOMATIC' in written
+    assert info_dict(lines[1][7])['SVLEN'] == '350'
+    errors = vcf_validator_errors(str(tmp_path / 'test.vcf'))
+    if errors is not None:
+        assert errors == []

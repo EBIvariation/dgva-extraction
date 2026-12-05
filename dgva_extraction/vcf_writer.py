@@ -200,8 +200,13 @@ class VcfLineBuilder:
                 info['END'] = pos
             else:
                 info['END'] = record.end
+            submitted_length = record.info.get('SUBMITTED_VARIANT_LENGTH')
             if allele_entry.is_reserved and not allele_entry.end_is_pos:
                 info['SVLEN'] = [record.end - record.start + 1] * alt_count
+            elif allele_entry.is_reserved and submitted_length:
+                # An insertion's length can't come from its coordinates: the submitted length gives it (ticket 20,
+                # decided 2026-12-04), as dbVar does (VARIANT_ATTRIBUTE insertion_length).
+                info['SVLEN'] = [abs(submitted_length)] * alt_count
             else:
                 # VCF 4.4 requires SVLEN on symbolic alleles. It is missing for an insertion, whose length is unknown
                 # without its sequence, and for an allele the file defines, which has no length in VCF terms.
