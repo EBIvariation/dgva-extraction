@@ -3,8 +3,8 @@
 Extracts the structural variants of the Database of Genomic Variants archive (DGVa) from its Oracle database into
 VCF, for the migration of DGVa into the European Variation Archive (EVA). Part of EVA-2269.
 
-DGVa's GVF files lack fields on millions of submitted variants, so the migration reads the database instead (option B
-of the DGVa migration plan). This repository holds that reader and a VCF writer written from scratch. 
+DGVa's GVF files lack fields on millions of submitted variants, so the migration reads the database instead. 
+This repository holds that reader and a VCF writer written from scratch. 
 
 ## What it does
 
