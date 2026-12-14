@@ -4,9 +4,7 @@ Extracts the structural variants of the Database of Genomic Variants archive (DG
 VCF, for the migration of DGVa into the European Variation Archive (EVA). Part of EVA-2269.
 
 DGVa's GVF files lack fields on millions of submitted variants, so the migration reads the database instead (option B
-of the DGVa migration plan). This repository holds that reader and a VCF writer written from scratch. The GVF-based
-converter, [convertGVFtoVCF](https://github.com/EBIvariation/convertGVFtoVCF), is a reference only: nothing is
-imported from it.
+of the DGVa migration plan). This repository holds that reader and a VCF writer written from scratch. 
 
 ## What it does
 
