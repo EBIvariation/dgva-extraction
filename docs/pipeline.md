@@ -96,7 +96,7 @@ Software, on every node that runs a step:
 |---|---|---|
 | dgva-extraction | the installation that runs `run` (the `dgva-extraction` beside its Python) | all the steps but RENAME_CONTIGS and VALIDATE |
 | `eva_submission_venv` | eva-submission's virtual environment: `bin/python -m eva_submission.steps.rename_contigs_from_insdc_in_assembly` and `bin/genome_downloader.py` (installed from `bin/` by its `setup.py`) | DOWNLOAD_GENOME, RENAME_CONTIGS |
-| `eva_sub_cli_venv` | eva-sub-cli's virtual environment: `bin/python` runs `dgva_extraction/nextflow/bin/validate_submission.py` | VALIDATE |
+| `eva_sub_cli_venv` | eva-sub-cli's virtual environment: `bin/python` runs `dgva_extraction/nextflow/bin/dgva_validate_submission.py` | VALIDATE |
 | `executables` | `nextflow`, `vcf_validator`, `vcf_assembly_checker`, `biovalidator`, as eva-sub-cli names them. VALIDATE links them under those names into a folder first on its `PATH`, where eva-sub-cli looks for them | VALIDATE; `vcf_validator` also REMAPPINGS |
 | `timeout` | GNU coreutils (on macOS, `brew install coreutils`) | `run_step.sh` |
 
@@ -154,7 +154,7 @@ LIST_STUDIES ─► PLAN_RUN ─► genomes.tsv ─► DOWNLOAD_GENOME (per asse
 8. **METADATA**: `dgva-extraction metadata --genomes`, with the renamed FASTAs, once every study-assembly is extracted
    and renamed. A study whose assemblies are all RefSeq-only exits 3: not submittable. One study at a time: the
    BioSamples cache is a single file.
-9. **VALIDATE**: eva-sub-cli, natively, with call-home off (`dgva_extraction/nextflow/bin/validate_submission.py`). Passes when
+9. **VALIDATE**: eva-sub-cli, natively, with call-home off (`dgva_extraction/nextflow/bin/dgva_validate_submission.py`). Passes when
    eva-sub-cli records the submission as ready for EVA; otherwise the failed checks are the status detail.
 10. **STATUS_RECORD**: `dgva-extraction status-record` (`dgva_extraction/pipeline_status.py`).
 
@@ -183,12 +183,16 @@ Every step runs through `dgva_extraction/nextflow/bin/run_step.sh`, which writes
   - `refused: unknown_chromosome` for refused records, from the statistics;
   - `DatabaseError ORA-01652` for an exception, with its database code;
   - `time limit` when the step ran out of time, and `out of memory`;
+  - `FastaIndexError` when a genome's `.fai` doesn't match its FASTA: older than it (sequences appended since), placing
+    sequences past its end, or a read short of bases. Remove the `.fai`; the next run builds it again;
   - otherwise the logged error, without its study and numbers;
 - the detail is this study's (counts, message).
 
 Retries, up to `max_attempts`:
 - a database or network error (`DPY-1001/4011/6005`, `gaierror`, lost connections, `URLError`) exits 75 and is tried
   again after 2, then 4 minutes;
+- the database out of temporary space (`ORA-01652`, which depends on the other sessions' load) exits 76 and is tried
+  again after 10, then 20 minutes;
 - a step out of time or memory is tried again with the more time and memory the site's labels give a later try.
   `run_step.sh` gives the command the task's time less 10 minutes (`timeout`), so a silent database hang ends and is
   recorded before the executor kills the task; a task killed by the executor (exit 137, 140, 143) is retried too.
@@ -235,4 +239,11 @@ charged to every study of its assembly; a study the run never reached is **not_s
   - a large study-assembly through EXTRACT_LARGE;
   - a task killed on every try (SIGKILL), retried, then recorded from the trace.
 
-Not yet run: the real commands (database, NCBI downloads), the VALIDATE step, the cluster (SLURM).
+- A run on the cluster (SLURM, the site's Nextflow configuration and labels, eva-submission deployed there) on
+  `estd193`: completed, the study recorded `not_submittable` (every assembly RefSeq-only).
+
+- The sample studies on the cluster (32 studies, 2026-12-11), EXTRACT_LARGE included: the VCFs match the extractions
+  from hand-built references, apart from contig names; failures recorded by cause.
+
+Not yet run: the VALIDATE step on the cluster (it found another script of the same name on the 2026-12-11 run; fixed),
+a retry on the cluster.

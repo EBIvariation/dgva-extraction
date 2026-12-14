@@ -1,8 +1,10 @@
 """Genome: database chromosome names resolved to the FASTA sequence, and the CHROM the VCF carries."""
+import os
+
 import pytest
 
 from conftest import write_fasta
-from dgva_extraction.reference_genome import FastaReference, Genome, ReferenceLookupError
+from dgva_extraction.reference_genome import FastaIndexError, FastaReference, Genome, ReferenceLookupError
 
 # A downloaded FASTA names sequences by accession. Row 3 has no UCSC name; MT is an organelle; EXTRA.1 is not in the
 # report.
@@ -72,3 +74,38 @@ def test_organelles_are_found_whatever_the_submitted_name(genome):
 def test_an_unknown_name_is_refused(genome):
     with pytest.raises(ReferenceLookupError):
         genome.contig('NT_999999.1')
+
+
+def test_an_index_older_than_its_fasta_is_refused(tmp_path):
+    fasta_path = tmp_path / 'genome.fa'
+    write_fasta(fasta_path, [('CM000001.1', 'A' * 40)])
+    FastaReference(str(fasta_path)).close()
+    fai_path = tmp_path / 'genome.fa.fai'
+    os.utime(fai_path, (1_000_000, 1_000_000))
+    with pytest.raises(FastaIndexError, match='older than its FASTA'):
+        FastaReference(str(fasta_path))
+
+
+def test_an_index_pointing_past_the_end_of_its_fasta_is_refused(tmp_path):
+    fasta_path = tmp_path / 'genome.fa'
+    write_fasta(fasta_path, [('CM000001.1', 'A' * 40), ('GL000003.1', 'G' * 20)])
+    FastaReference(str(fasta_path)).close()
+    # The FASTA rewritten without its last sequence, and the old index kept, newer than the FASTA.
+    write_fasta(fasta_path, [('CM000001.1', 'A' * 40)])
+    fai_path = tmp_path / 'genome.fa.fai'
+    os.utime(fai_path, (os.path.getmtime(fasta_path) + 10,) * 2)
+    with pytest.raises(FastaIndexError, match='past the end of its FASTA .GL000003.1'):
+        FastaReference(str(fasta_path))
+
+
+def test_a_short_read_is_refused(tmp_path):
+    fasta_path = tmp_path / 'genome.fa'
+    write_fasta(fasta_path, [('CM000001.1', 'A' * 40)])
+    fasta = FastaReference(str(fasta_path))
+    try:
+        with open(fasta_path, 'r+b') as handle:  # truncated once the index is read
+            handle.truncate(os.path.getsize(fasta_path) - 15)
+        with pytest.raises(FastaIndexError, match='read 2. base.s. of 40'):
+            fasta.fetch('CM000001.1', 1, 40)
+    finally:
+        fasta.close()

@@ -289,6 +289,33 @@ def test_end_beyond_the_contig_is_refused(builder):
     assert error.value.reason == 'outside_contig'
 
 
+def test_an_outer_end_one_past_the_contig_is_written_at_its_last_base_with_the_bound_in_ciend(builder):
+    # nstd2 on NCBI35: an inversion running off an unlocalized scaffold, its end given only as an outer bound.
+    length = len(CHR1)
+    line = builder.build(call('essv1', 'inversion', '1', 21, length + 1, outer_start=21, outer_end=length + 1))
+    info = dict(line.info)
+    assert (info['END'], info['SVLEN'], info['CIPOS'], info['CIEND']) == (str(length), str(length - 20), '0,.', '.,1')
+    assert 'IMPRECISE' in info
+    assert line.adjustment == 'outer_end_past_contig'
+
+
+@pytest.mark.parametrize('end, outer_end', [
+    (len(CHR1) + 1, None),             # the end itself past the contig, not an outer bound
+    (len(CHR1) + 2, len(CHR1) + 2),    # more than one base past
+])
+def test_other_ends_past_the_contig_are_still_refused(builder, end, outer_end):
+    with pytest.raises(RecordError) as error:
+        builder.build(call('essv1', 'inversion', '1', 21, end, outer_end=outer_end))
+    assert error.value.reason == 'outside_contig'
+
+
+def test_an_outer_end_with_an_inner_end_past_the_contig_is_refused(builder):
+    length = len(CHR1)
+    with pytest.raises(RecordError) as error:
+        builder.build(call('essv1', 'inversion', '1', 21, length + 1, inner_end=length + 1, outer_end=length + 1))
+    assert error.value.reason == 'outside_contig'
+
+
 def test_end_before_start_is_refused(builder):
     with pytest.raises(RecordError) as error:
         builder.build(call('essv1', 'copy_number_loss', '1', 21, 20))
@@ -790,3 +817,14 @@ def test_vcf_with_the_ticket_20_fields_is_valid(genome, tmp_path):
     errors = vcf_validator_errors(str(tmp_path / 'test.vcf'))
     if errors is not None:
         assert errors == []
+
+
+def test_statistics_count_an_outer_end_moved_onto_the_contig_and_the_vcf_is_valid(builder, tmp_path):
+    path = tmp_path / 'end.vcf'
+    length = len(CHR1)
+    with StudyVcfWriter(str(path), builder, reference_name='GCA_TEST.1') as writer:
+        writer.write(call('essv1', 'inversion', '1', 21, length + 1, outer_start=21, outer_end=length + 1))
+        writer.finish()
+    assert ('adjusted', 'outer_end_past_contig', 1) in writer.statistics.rows()
+    errors = vcf_validator_errors(str(path))
+    assert not errors, errors

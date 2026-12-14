@@ -51,10 +51,12 @@ process VALIDATE {
     // eva-sub-cli finds its programs (nextflow, vcf_validator, vcf_assembly_checker, biovalidator) on the PATH: the
     // configured ones are linked under those names into tools/, first on the PATH.
     def links = params.executables.collect { name, path -> "ln -sf '${path}' 'tools/${name}'" }.join('\n    ')
+    // By its path: Nextflow puts the pipeline's bin/ last on the PATH, after other scripts of the same name.
+    def validate_script = "${projectDir}/bin/dgva_validate_submission.py"
     """
     mkdir -p tools
     ${links}
-    validate_script=\$(command -v validate_submission.py)
+    validate_script="${validate_script}"
     PATH="\$PWD/tools:\$PATH" DGVA_EXTRACTION="${params.dgva_extraction}" \\
         TASK_MINUTES=${task.time ? task.time.toMinutes() : 0} \\
         run_step.sh validate "${study}" - ${task.attempt} ${params.max_attempts} - \\

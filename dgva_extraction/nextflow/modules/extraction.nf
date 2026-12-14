@@ -82,7 +82,7 @@ process REMAPPINGS {
     printf '%s\\n' ${table.collect { line -> "'${line}'" }.join(' ')} > genomes.tsv
     mkdir -p "${study}"
     DGVA_EXTRACTION="${params.dgva_extraction}" TASK_MINUTES=${task.time ? task.time.toMinutes() : 0} \\
-        run_step.sh remappings "${study}" - ${task.attempt} ${params.max_attempts} - \\
+        run_step.sh remappings "${study}" - ${task.attempt} ${params.max_attempts} '${study}/*.remapped.stats.tsv' \\
         ${params.dgva_extraction_command} remappings --study "${study}" --genomes genomes.tsv --output-dir "${study}"
     cp step.log "${study}/${study}.remappings.log"
     # Never submitted: checked with vcf_validator only, listed in <study>.remappings_validation.tsv.

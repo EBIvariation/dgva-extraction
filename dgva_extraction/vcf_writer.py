@@ -20,7 +20,7 @@ import resource
 import shutil
 import tempfile
 from collections import Counter, OrderedDict, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from dgva_extraction.vcf_definitions import KeyTable, SymbolicAlleles, UnmappedValueError
@@ -101,6 +101,8 @@ class VcfLine:
     symbolic_allele: Optional[str] = None
     # How a submitted sequence was written: 'deleted_sequence_allele' or 'submitted_sequence_info'.
     submitted_sequence_written_as: Optional[str] = None
+    # A coordinate the writer moved, with the reason (OUTER_END_PAST_CONTIG): counted in the statistics.
+    adjustment: Optional[str] = None
 
     def text(self):
         info = ';'.join(key if value is None else f'{key}={value}' for key, value in self.info) or '.'
@@ -146,6 +148,7 @@ class VcfLineBuilder:
         deleted sequence, sequence, symbolic allele), then the INFO values every line has and the record's own."""
         contig = self._contig(record)
         allele_entry, alt_count = self._allele_entry(record)
+        record, adjustment = self._outer_end_onto_contig(record, contig)
         self._check_coordinates(record, contig, allele_entry.end_is_pos)
         ci_pos, ci_end = self._confidence_intervals(record)
         deleted_sequence = self._verified_deleted_sequence(record, contig, allele_entry, alt_count, ci_pos, ci_end)
@@ -174,7 +177,18 @@ class VcfLineBuilder:
         except UnmappedValueError as error:
             raise RecordError('unmapped_value', f'{record.accession}: {error}') from error
         return VcfLine(contig, alleles.pos, record.id, alleles.ref, alleles.alt, info_fields, format_keys,
-                       sample_values, alleles.symbolic, sequence_written_as)
+                       sample_values, alleles.symbolic, sequence_written_as, adjustment)
+
+    @staticmethod
+    def _outer_end_onto_contig(record, contig):
+        """(record, adjustment). An end given only as an outer bound one base past the contig (a breakpoint in the gap
+        after an unlocalized scaffold, nstd2 on NCBI35) is written at the contig's last base, and the outer bound stays
+        in CIEND: END = length, CIEND upper = 1. Any other position past the contig is refused (outside_contig)."""
+        if (record.end == contig.length + 1 and record.outer_end == record.end and record.ci_end is None
+                and (record.inner_end is None or record.inner_end <= contig.length) and record.start <= contig.length
+                and record.breakend is None and not record.sequence):
+            return replace(record, end=contig.length), OUTER_END_PAST_CONTIG
+        return record, None
 
     def _contig(self, record):
         try:
@@ -411,6 +425,8 @@ class VcfLineBuilder:
         return [vcf_key.key for vcf_key in format_keys], sample_values
 
 
+OUTER_END_PAST_CONTIG = 'outer_end_past_contig'
+
 # The representation of a record, the first that applies: (applies(record, deleted_sequence), method).
 REPRESENTATIONS = (
     (lambda record, deleted_sequence: record.breakend is not None, VcfLineBuilder._breakend_representation),
@@ -427,6 +443,7 @@ class Statistics:
     written_by_chromosome: Counter = field(default_factory=Counter)
     refused: Counter = field(default_factory=Counter)
     submitted_sequences: Counter = field(default_factory=Counter)
+    adjusted: Counter = field(default_factory=Counter)
     refused_examples: Dict[str, List[str]] = field(default_factory=lambda: defaultdict(list))
     max_examples: int = 10
 
@@ -437,6 +454,8 @@ class Statistics:
     def add_written(self, record, line):
         if line.submitted_sequence_written_as:
             self.submitted_sequences[line.submitted_sequence_written_as] += 1
+        if line.adjustment:
+            self.adjusted[line.adjustment] += 1
         self.written_by_kind[record.kind.value] += 1
         self.written_by_type[record.so_term] += 1
         self.written_by_chromosome[line.contig.vcf_name] += 1
@@ -451,7 +470,7 @@ class Statistics:
         rows = []
         for category, counter in (('kind', self.written_by_kind), ('type', self.written_by_type),
                                   ('chromosome', self.written_by_chromosome), ('refused', self.refused),
-                                  ('submitted_sequence', self.submitted_sequences)):
+                                  ('submitted_sequence', self.submitted_sequences), ('adjusted', self.adjusted)):
             rows.extend((category, value, count) for value, count in sorted(counter.items()))
         return rows
 
