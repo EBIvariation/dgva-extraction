@@ -28,3 +28,8 @@ venv/
 .idea/
 .vscode/
 !dgva_extraction/etc/*.tsv
+
+# Nextflow runs
+.nextflow/
+.nextflow.log*
+work/

@@ -16,6 +16,15 @@ ASSEMBLY_REPORT = """# Assembly name:  TEST
 """
 
 
+@pytest.fixture(autouse=True)
+def test_configuration(tmp_path_factory, monkeypatch):
+    """Every test reads a test configuration, never the developer's ~/.dgva_extraction_config.yml."""
+    config = tmp_path_factory.getbasetemp() / 'dgva_extraction_test_config.yml'
+    if not config.exists():
+        config.write_text('DGVA: {host: test-host, port: 1521, service_name: test, user: test, password: test}\n')
+    monkeypatch.setenv('DGVA_EXTRACTION_CONFIG', str(config))
+
+
 def write_fasta(path, sequences, width=60):
     with open(path, 'w') as handle:
         for name, sequence in sequences:

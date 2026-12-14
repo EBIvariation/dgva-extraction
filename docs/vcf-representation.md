@@ -181,11 +181,24 @@ header.
    - A missing bound is written `.`.
    - `IMPRECISE` is set when any bound is not 0.
    - `0,0` intervals are written, without `IMPRECISE`.
+   - **An outer end one base past the contig (decided 2026-12-11, ticket 23):** when the end is given only as an outer
+     bound, exactly one base past the contig, with no inner end past it, `END` is the contig's last base and the
+     outer bound stays in `CIEND`: `CIEND=.,1`, `IMPRECISE`, `SVLEN` from the moved `END`. These are breakpoints in the
+     gap after an unlocalized scaffold (`nstd2` on NCBI35, whose submitted breakpoint is past the scaffold's end).
+     They are counted in the statistics (`adjusted`, `outer_end_past_contig`). Any other position past the contig is
+     refused (`outside_contig`).
 8. **Reference bases.** `REF` is upper case. An IUPAC code is replaced by the first base it stands for, in alphabetical
    order (as convertGVFtoVCF does).
-9. **CHROM.** `CHROM` is the sequence name in the assembly FASTA. A database name is matched as it is, then through the
-   assembly report (sequence name, GenBank and RefSeq accessions, UCSC name, `chr` prefix). Contigs are written in
-   assembly-report order, and only the ones used are in the header.
+9. **CHROM (agreed 2026-12-08, ticket 23).** `CHROM` is the submitted name, as convertGVFtoVCF does. The assembly FASTA
+   is then renamed to the VCFs' names by eva-submission's `rename_contigs_from_insdc_in_assembly`.
+   - A database name is matched to a FASTA sequence as it is, then through the assembly report (sequence name, GenBank
+     and RefSeq accessions, UCSC name, assigned molecule, `chr` prefix). `REF` comes from that sequence.
+   - `CHROM` is the database name when it is the sequence name, a GenBank or RefSeq accession or the UCSC name on the
+     sequence's report row: the names the renaming step can map. A name matched only through the assigned molecule or
+     the `chr` prefix gets the row's sequence name. A sequence the report doesn't list keeps its FASTA name.
+   - A sequence has one `CHROM` per study-assembly: a second database name for it (`1` and `chr1`) takes the first one's.
+     Records come sorted by chromosome name, so the first is the lowest name.
+   - Contigs are written in assembly-report order, and only the ones used are in the header.
 10. **Determinism.** Lines are sorted by contig in assembly-report order, then position, accession and line text.
    Running the writer twice on the same records gives byte-identical files.
 

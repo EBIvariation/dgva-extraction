@@ -44,7 +44,9 @@ test = ['pytest']
 packages = ['dgva_extraction']
 
 [tool.setuptools.package-data]
-'dgva_extraction' = ['sql/*.sql', 'etc/*.yaml', 'etc/*.json', 'etc/*.tsv']
+'dgva_extraction' = ['sql/*.sql', 'etc/*.yaml', 'etc/*.json', 'etc/*.tsv',
+                     # The pipeline started by `dgva-extraction run`
+                     'nextflow/main.nf', 'nextflow/nextflow.config', 'nextflow/modules/*.nf', 'nextflow/bin/*']
 
 [tool.setuptools_scm]
 write_to = 'dgva_extraction/_version.py'

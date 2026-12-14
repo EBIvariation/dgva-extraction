@@ -4,7 +4,7 @@
 # when a genotype has to be written, so the map stays explicit. Check it against the taxonomy IDs in the output of
 # `dgva-extraction list-studies` (column assembly_taxonomy_id): checked on 2026-12-03 against every taxonomy with
 # submitted placements (ticket 17). Organelle sequences are haploid whatever this map says: the assembly report
-# identifies them (dgva_extraction.reference.Genome.is_organelle).
+# identifies them (dgva_extraction.reference_genome.Genome.is_organelle).
 #
 #   name:        for readers only
 #   ploidy:      ploidy of the nuclear chromosomes

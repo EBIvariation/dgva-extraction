@@ -10,6 +10,7 @@
 -- every other count. An assembly is a submitted assembly, to convert, when submitted_placements > 0.
 -- Check: the sum of submitted_variants over all rows is 44,156,767 (sprint 2, ticket 6); no variant is submitted on
 -- two assemblies.
+-- assembly_species (ticket 23): the scientific name of the assembly's taxonomy, for genome_downloader.py.
 -- Binds: study (a study accession, or ALL). With ALL it reads all 96.6 M placements: run outside busy hours.
 WITH placement_class AS (
     SELECT
@@ -114,6 +115,7 @@ SELECT
     sa.assembly_accession,
     ga.assembly_name,
     ga.assembly_taxonomy_id,
+    oc.species_latin_name AS assembly_species,
     CASE WHEN sa.assembly_accession IS NOT NULL AND ga.assembly_accession IS NULL THEN 1 ELSE 0 END
         AS assembly_unknown,
     sa.submitted_placements,
@@ -130,5 +132,6 @@ FROM dgva.dgva_study s
     LEFT JOIN study_summary ss ON ss.study_accession = s.study_accession
     LEFT JOIN study_assembly sa ON sa.study_accession = s.study_accession
     LEFT JOIN dgva.genome_assembly ga ON ga.assembly_accession = sa.assembly_accession
+    LEFT JOIN dgva.organism_cv oc ON oc.taxonomy_id = ga.assembly_taxonomy_id
 WHERE :study = 'ALL' OR s.study_accession = :study
 ORDER BY s.study_accession, sa.assembly_accession

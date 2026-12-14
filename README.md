@@ -58,8 +58,9 @@ eva-submission does:
 - each module logs through `logging_config` (`--debug` sets the level to debug).
 
 Credentials are read from a YAML file **outside the repository** (never commit one). It is found at the `--config`
-path, else at `$DGVA_EXTRACTION_CONFIG`, else at `~/.dgva_extraction_config.yml`. The `DGVA` section uses the same
-keys as convertGVFtoVCF's config, so one file can serve both:
+path, else at `$DGVA_EXTRACTION_CONFIG`, else at `~/.dgva_extraction_config.yml`. Its `pipeline` section holds the
+deployment's settings for `run` (`docs/pipeline.md`, "Configuration"). The `DGVA` section uses the same keys as
+convertGVFtoVCF's config, so one file can serve both:
 
 ```yaml
 DGVA:
@@ -74,40 +75,71 @@ DGVA:
 
 ## Usage
 
+The `dgva-extraction` commands fall into three groups. **Production** is the Nextflow pipeline: use it for every
+conversion, whether one study or the whole database. The commands it runs are listed so that a failed step can be
+understood or run again by hand. **Exploration** commands query the database to study DGVa's content; their findings
+are in `docs/`. **Development** entry points maintain the package's own files.
+
+### Production: the pipeline
+
+`dgva-extraction run` runs the whole conversion as a Nextflow pipeline (`dgva_extraction/nextflow/`): study list, genome download
+(GenBank first, `genome_downloader.py --allow_refseq`), extraction, remappings, contig renaming
+(`rename_contigs_from_insdc_in_assembly`), DGVa JSON, metadata, eva-sub-cli validation, and a status record. A run
+names only its studies and output directory; the deployment's paths are in the configuration's `pipeline` section.
+See [`docs/pipeline.md`](docs/pipeline.md), and its "Configuration" section.
+
 ```bash
-# Check that the configured account cannot write
-dgva-extraction --config ~/dgva/config.yaml check-privileges
+dgva-extraction run --output-dir /path/to/run --studies sample_studies.txt --species-group non-human [--resume]
+```
 
-# Studies and assemblies, with their counts per placement class (what to convert)
-dgva-extraction --config ~/dgva/config.yaml list-studies --output studies.tsv
+The steps call these commands. Run one by hand only to look into a step (its command is in the task's
+`.command.sh`):
 
-# Variant types in use and their symbolic allele
-dgva-extraction --config ~/dgva/config.yaml check-types
+| Command | Pipeline step | Writes |
+|---|---|---|
+| `list-studies` | LIST_STUDIES | the study-assemblies, their counts per placement class and species (full scan: off-hours) |
+| `plan-run` | PLAN_RUN | what to download, extract and remap, and what cannot run |
+| `download-accession` | DOWNLOAD_GENOME | prints the accession to download: the GenBank counterpart of a GCF, else the GCF (no database) |
+| `extract` | EXTRACT | one study on one submitted assembly: a regions VCF and a calls VCF (separate EVA analyses), statistics, refused-record side list |
+| `remappings` | REMAPPINGS | DGVa's remapped placements of a study, per target assembly (`docs/remappings.md`); never submitted |
+| `dgva-json` | DGVA_JSON | the DGVa JSON of a study (`docs/dgva-json.md`), with the variants that are in no VCF |
+| `metadata` | METADATA | the eva-sub-cli submission directory of a study: metadata JSON, VCFs, cut-down FASTA |
+| `step-status` | every step, through `run_step.sh` | the status row of a step |
+| `status-record` | STATUS_RECORD | the status record of the run |
 
-# One study on one submitted assembly: a regions VCF and a calls VCF (separate EVA analyses), statistics
-# (with run time and peak memory) and side list
+```bash
+# For example, one study on one submitted assembly, then its DGVa JSON
 dgva-extraction --config ~/dgva/config.yaml extract --study estd1 --assembly GCA_000001405.1 \
     --fasta GCA_000001405.1.fa --assembly-report GCA_000001405.1_assembly_report.txt --output-dir output/
-
-# Variants of a study that are in no VCF
-dgva-extraction --config ~/dgva/config.yaml side-list --study estd1 --output estd1.side_list.tsv
-
-# The DGVa JSON of a study (docs/dgva-json.md), after extract: estd1.dgva.json and its section counts
 dgva-extraction --config ~/dgva/config.yaml dgva-json --study estd1 --extraction-dir output/ --output-dir output/
+```
 
-# DGVa's remapped placements of a study (docs/remappings.md): per target assembly, VCFs split as the submitted ones,
-# named with .remapped before the kind (<study>_<assembly>.remapped.regions.vcf, ...remapped.calls.vcf), its side list (Remap failed placements, RefSeq copies) and statistics, and
-# a summary per study. Never submitted: metadata leaves them out.
-dgva-extraction --config ~/dgva/config.yaml remappings --study estd1 --reference-dir references/ --output-dir output/
+### Exploration: DGVa's content
 
-# Off-hours checks over the whole database (full scans: run outside busy hours): the study list, the types in use,
-# the calls analyses per discovery description, the calls validated more than once. Writes one TSV per step and
-# summary.md, updated after each step. --study and --step restrict it, for a short trial.
+Read-only queries behind the rules in `docs/vcf-representation.md` and `docs/edge-cases.md`. Rerun them when the
+database or a rule changes; they are not part of a conversion.
+
+```bash
+# Off-hours checks over the whole database (full scans): study list, types in use, experiments, calls analyses per
+# discovery description, validations, samples, gaps, annotations. One TSV per step and summary.md, updated after each
+# step. --step and --study restrict it, for a short trial.
 caffeinate -i dgva-extraction --config ~/dgva/config.yaml checks --output-dir checks_$(date +%F)
 
-# Variants of a study with several submitted placements on one assembly: count, examples, and every placement of
-# the examples (docs/vcf-representation.md, open point 4)
+# Variant types in use and their symbolic allele; exits 1 when a type in use is missing from etc/symbolic_alleles.yaml
+dgva-extraction --config ~/dgva/config.yaml check-types
+
+# Variants of a study with several submitted placements on one assembly (docs/vcf-representation.md, open point 4)
 dgva-extraction --config ~/dgva/config.yaml duplicate-placements --study nstd133 --output nstd133.duplicates.tsv
+
+# Variants of a study that are in no VCF (withdrawn, remapped only, no position); the DGVa JSON holds them too
+dgva-extraction --config ~/dgva/config.yaml side-list --study estd1 --output estd1.side_list.tsv
+```
+
+### Development
+
+```bash
+pytest                                   # unit tests; the writer's run vcf_validator when it is on the PATH
+python -m dgva_extraction.dgva_json      # regenerate etc/dgva_json_schema.json after changing the DGVa JSON sections
 ```
 
 ## Code layout
@@ -125,12 +157,15 @@ An extraction goes database rows → `VariantRecord`s → VCF lines:
 - `variant_record.py`: the record, independent of where it was read from;
 - `vcf_writer.py`: builds each line (breakend, deleted sequence, sequence or symbolic allele) and writes sorted VCFs;
   - `vcf_definitions.py`: the INFO/FORMAT key table and the symbolic alleles (`etc/`);
-  - `reference_genome.py`: the indexed FASTA and the assembly report's contig names;
+  - `reference_genome.py`: the indexed FASTA, and the assembly report's contig names (CHROM is the submitted name);
 - `study_extraction.py`: routes records to their VCFs (regions, calls per description, per sample) and writes the
   statistics and side list; `sample_routing.py` and `genotype.py` decide the per-sample VCFs and genotypes;
 - `submission_metadata.py` and `biosample_lookup.py`: the eva-sub-cli metadata JSON;
 - `remappings.py`: the remappings files (the reader with the remapped placement class, the RefSeq copies, the
   `Remap failed` placements);
+- `pipeline_run.py`: the production entry point (`run`); `genome_download.py`: which assembly the pipeline downloads
+  (GenBank first); `pipeline_plan.py` and
+  `pipeline_status.py`: the pipeline's run plan and status record;
 - `dgva_json.py`: the DGVa JSON, its schema (`etc/dgva_json_schema.json`) and the target table
   (`etc/metadata_targets.tsv`);
 - `check_queries.py` and `check_summaries.py`: the off-hours checks (their queries, and their database-free

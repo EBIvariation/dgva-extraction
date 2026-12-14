@@ -24,6 +24,7 @@ from typing import Dict, Iterable, List, Optional, Set
 
 from dgva_extraction.biosample_lookup import BioSampleLookup
 from dgva_extraction.experiment_descriptions import CALLING_TYPES, Descriptions, description_sort_key
+from dgva_extraction.reference_genome import parse_report_header
 from dgva_extraction.sample_routing import SAMPLE, SAMPLESET, unspecified_name
 from dgva_extraction.study_reader import REMAPPED, REMAPPED_FILE_PART
 
@@ -137,13 +138,7 @@ class Assembly:
 
     @classmethod
     def from_report(cls, accession, report_path, fasta_path):
-        header = {}
-        with open(report_path) as handle:
-            for line in handle:
-                if not line.startswith('#'):
-                    break
-                key, _, value = line.lstrip('#').partition(':')
-                header[key.strip()] = value.strip()
+        header = parse_report_header(report_path)
         insdc = header.get('GenBank assembly accession', '').split(' ')[0]
         if accession.startswith('GCA_'):
             insdc = accession
