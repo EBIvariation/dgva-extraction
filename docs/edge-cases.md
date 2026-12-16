@@ -82,13 +82,16 @@ since ticket 20 ours does too.
 
 vcf_validator 0.10.2 reports duplicated breakends as an **error** (duplicated symbolic alleles are only a warning), so
 these files would not pass EVA validation as they are. eva-sub-cli (2026-11-25) counts them as critical errors, and
-`estd236`, `nstd106` and `nstd133` fail validation on them alone (section 1f).
+`estd236`, `nstd106` and `nstd133` fail validation on them alone (section 1f). On the sample-studies run of
+2026-12-16, `estd192`, `nstd106` and `nstd133` failed eva-sub-cli validation on them alone.
 
 | Case | Studies | Fix |
 |---|---|---|
 | One rearrangement found in several samples: identical breakend records for different calls (one per sample) | `estd236` calls: 11 pairs (samples 1001/1002, 1959/1960, 256/286); `nstd133` calls: 1 pair (DGAP283/ROC6) | The per-sample VCFs agreed under ticket 10 (sprint 4) put each call in its own sample's file |
 | The same translocation submitted twice in one sample, once from each side | `nstd106` calls: `nssv4024443` and `nssv4025978` (sample KWS2, region `nsv1158485`, t(5;18)) | None in the writer: a DGVa data duplicate. Decide whether to write one, or report it |
 | The same deletion submitted twice in one sample at positions shifted along a repeat (`CAT`>`C` at p, `ATA`>`A` at p + 1). Since ticket 18 (2026-12-04) reference-verified deletions are written with their bases, and vcf_validator normalises them into one variant; as `<DEL>` they were apart | `nstd6` calls (NCBI35): 297, 967 and 110 errors in the three per-sample files. Its remapped calls inherit them: 10 of its 12 remappings calls files (2026-12-08) | Accepted for now (decided 2026-12-04). Option for later: normalise the two calls and merge them into one record, with both accessions in the ID column |
+| Two rearrangements of one sample with the same breakpoints: different accessions, regions and submitter IDs, identical breakend records (COSMIC data) | `estd192` calls (GRCh37): 3 breakend pairs, e.g. `essv16607239` (COST16185_2) and `essv16608526` (COST16153) at 8:110142632/8:111680262, sample 749709; also samples 749717 and 1126084 | None in the writer: a DGVa data duplicate, as for `nstd106` above. Decide whether to write one, or report it |
+| Two complex-rearrangement regions sharing a breakpoint: identical single breakends from different regions | `estd192` regions (GRCh37): 2 pairs, e.g. `esv3787295` and `esv3793439` (`.C` at 8:90744062); and 12:14905994 | As above |
 | Two single breakends on either side of one break (`T.` at p, `.C` at p + 1, complex rearrangements) | `nstd133` regions: 79 pairs | None needed in the VCF, which is valid VCF 4.4: vcf_validator strips the base from both and compares `.` at p + 1 with `.` at p + 1. A vcf-validator fix |
 
 ## 1e. Written and valid, but not submittable through eva-sub-cli as it is (found 2026-11-24, ticket 13)

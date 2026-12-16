@@ -96,7 +96,7 @@ Software, on every node that runs a step:
 |---|---|---|
 | dgva-extraction | the installation that runs `run` (the `dgva-extraction` beside its Python) | all the steps but RENAME_CONTIGS and VALIDATE |
 | `eva_submission_venv` | eva-submission's virtual environment: `bin/python -m eva_submission.steps.rename_contigs_from_insdc_in_assembly` and `bin/genome_downloader.py` (installed from `bin/` by its `setup.py`) | DOWNLOAD_GENOME, RENAME_CONTIGS |
-| `eva_sub_cli_venv` | eva-sub-cli's virtual environment: `bin/python` runs `dgva_extraction/nextflow/bin/dgva_validate_submission.py` | VALIDATE |
+| `eva_sub_cli_venv` | eva-sub-cli's virtual environment: `bin/python` runs `dgva_extraction/nextflow/bin/dgva_validate_submission.py`, and `bin/` is put on the `PATH` for eva-sub-cli's own scripts (`format_metadata.py`...) | VALIDATE |
 | `executables` | `nextflow`, `vcf_validator`, `vcf_assembly_checker`, `biovalidator`, as eva-sub-cli names them. VALIDATE links them under those names into a folder first on its `PATH`, where eva-sub-cli looks for them | VALIDATE; `vcf_validator` also REMAPPINGS |
 | `timeout` | GNU coreutils (on macOS, `brew install coreutils`) | `run_step.sh` |
 
@@ -245,5 +245,8 @@ charged to every study of its assembly; a study the run never reached is **not_s
 - The sample studies on the cluster (32 studies, 2026-12-11), EXTRACT_LARGE included: the VCFs match the extractions
   from hand-built references, apart from contig names; failures recorded by cause.
 
-Not yet run: the VALIDATE step on the cluster (it found another script of the same name on the 2026-12-11 run; fixed),
-a retry on the cluster.
+- VALIDATE on the sample studies (cluster, 2026-12-16): 16 of the 19 submittable studies validated. The other 3 fail
+  only on duplicated records that are in DGVa's data (`estd192`, `nstd106`, `nstd133`; `docs/edge-cases.md`, section
+  1d). Every VCF passed the assembly check against the renamed FASTA (100% of REF bases match).
+
+Not yet run: a retry on the cluster.
