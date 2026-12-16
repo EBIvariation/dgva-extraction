@@ -24,6 +24,10 @@ def failed_checks(submission_dir):
 
 def main(submission_dir):
     logging_config.add_stdout_handler()
+    submission_dir = os.path.abspath(submission_dir)
+    # eva-sub-cli resolves the metadata's file names (VCFs, reference FASTA, assembly report) from the working
+    # directory, and they are named relative to the submission directory.
+    os.chdir(submission_dir)
     orchestrate_process(submission_dir=submission_dir, metadata_json=os.path.join(submission_dir, 'metadata.json'),
                         metadata_xlsx=None, tasks=[VALIDATE], executor=NATIVE, call_home=None)
     with open(os.path.join(submission_dir, SUB_CLI_CONFIG_FILE)) as handle:
