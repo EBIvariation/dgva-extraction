@@ -48,7 +48,7 @@ database column it comes from, in brackets.
 | `comments`, `updates` | `STUDY_COMMENT`, `STUDY_UPDATE` row | database |
 | `files` | `STUDY_FILE` row, without its content (the files are archived with the study, plan step 6) | database |
 | `experiments` | experiment, with its `experimentDescriptionId` and its methods, analyses, detections, platforms (with their links), links, URLs, libraries, linked experiments and curation | database |
-| `experimentDescriptions` | merged experiment description (`D1`, `V1`, `G1`...): what the calls analyses and `VALIDATION_RESULT` name | `study_experiments.sql` |
+| `experimentDescriptions` | merged experiment description (`D1`, `V1`, `G1`...): what the calls analyses and `VALIDATION_RESULT` name, with its method types, analysis types, detection methods, platforms and merged experiments, as the calls VCF header describes it | `study_experiments.sql` |
 | `samplesets` | sampleset, with its organisms, phenotypes, phenotype descriptions and links | database |
 | `samples` | sample, with its samplesets and links (BioSample links are among them) | database |
 | `subjects` | subject, with its samples, collections, family relationships, phenotypes and phenotype descriptions | database |

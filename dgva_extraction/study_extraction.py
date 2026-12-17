@@ -8,6 +8,9 @@ The files are:
   decides).
 A file part (".remapped" for the remappings files) goes before the kind: <...>.remapped.calls.vcf.
 
+Every calls VCF names its own experiment description (##DGVa_calls_experiment_description) and describes it and the
+validation descriptions its records name (##DGVa_experiment_description=<ID=...>).
+
 A writer is created when its first record comes. One refused record fails the study: no VCF is written.
 """
 import os
@@ -15,6 +18,7 @@ import time
 
 from ebi_eva_common_pyutils.logger import logging_config as log_cfg
 
+from dgva_extraction.experiment_descriptions import CALLS_DESCRIPTION_KEY
 from dgva_extraction.genotype import GenotypeError, PloidyMap
 from dgva_extraction.extraction_errors import ExtractionError
 from dgva_extraction.study_reader import write_side_list
@@ -56,6 +60,9 @@ class StudyExtraction:
         self.writers = {}
         self.samples_of = {}
         self.calling_descriptions = ()
+        self.descriptions = None
+        # Calls writer label -> the description IDs its header describes: its own and its records' validations.
+        self.described = {}
         self.router = None
 
     def run(self, reader):
@@ -67,6 +74,7 @@ class StudyExtraction:
         """Read every record and write it to its temporary VCF; `finish` then writes the VCFs."""
         records = reader.records()
         self.calling_descriptions = reader.descriptions.calling_descriptions(self.study)
+        self.descriptions = reader.descriptions
         self.samples_of = {sample.name: sample for sample in reader.study_samples.samples}
         if self.study_files:
             write_experiment_descriptions(os.path.join(self.output_dir, f'{self.study}.experiment_descriptions.tsv'),
@@ -102,7 +110,7 @@ class StudyExtraction:
         several = len(self.calling_descriptions) > 1
         label = f'calls_{description}' if several else 'calls'
         path = f'{self.prefix}_{description}' if several else self.prefix
-        extra_meta = [('DGVa_experiment_description', description)]
+        extra_meta = [(CALLS_DESCRIPTION_KEY, description)]
         line_builder = None
         if sample is not None:
             label += f'.{file_name_part(sample)}'
@@ -111,6 +119,8 @@ class StudyExtraction:
             line_builder = VcfLineBuilder(self.genome, self.builder.key_table, self.builder.alleles, samples=[sample])
         if label not in self.writers:
             self._new_writer(label, f'{path}{self.file_part}.calls.vcf', 'calls', extra_meta, line_builder)
+            self.described[label] = {description}
+        self.described[label].update(value.split(':', 1)[0] for value in record.info.get('VALIDATION_RESULT', ()))
         return self.writers[label]
 
     def _new_writer(self, label, path, kind, extra_meta=(), line_builder=None):
@@ -128,10 +138,12 @@ class StudyExtraction:
                          self.study, self.assembly, refused)
             self.abort()
             return 1
-        for writer in self.writers.values():
+        for label, writer in self.writers.items():
             if writer.statistics.written == 0:
                 writer.abort()
                 continue
+            if label in self.described:
+                writer.meta_lines.extend(self.descriptions.header_lines(self.study, self.described[label]))
             if placement_method_unknown:
                 writer.meta_lines.append(('DGVa_placement_method', 'unknown'))
             writer.finish()

@@ -300,6 +300,16 @@
   status: proposed
   sprint: 5
 
+- key: EXPERIMENT_DESCRIPTION
+  field: INFO
+  number: .
+  type: String
+  description: 'Experiment description of the call (D1, G1...), described by a ##DGVa_experiment_description header line'
+  source: 'VARIANT_CALL_EXPERIMENT.EXPERIMENT_ID: the ID of the merged discovery or genotyping experiment description of the call (decided 2026-11-20). Also the file''s ##DGVa_calls_experiment_description, but on the record it survives a merge of VCFs, which keeps one header (decided 2026-12-16, ticket 28). One value per call as written; Number=. so that records of one variant from several experiments can be merged into one, the IDs joined (as VALIDATION_RESULT)'
+  reserved: false
+  status: agreed
+  sprint: 5
+
 - key: VALIDATION_RESULT
   field: INFO
   number: .

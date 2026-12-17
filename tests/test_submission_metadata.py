@@ -22,7 +22,10 @@ REPORT_HEADER = """# Assembly name:  GRCh37
 def vcf(tmp_path, name, records='calls', description='D1', sample=None, sample_type=None, chromosomes=('NC_1',)):
     lines = ['##fileformat=VCFv4.4', '##DGVa_study=estd1', f'##DGVa_assembly={ASSEMBLY}', f'##DGVa_records={records}']
     if records == 'calls':
-        lines.append(f'##DGVa_experiment_description={description}')
+        lines.append(f'##DGVa_calls_experiment_description={description}')
+        # the study's descriptions, as extract writes them: they don't change the file's own description
+        lines += [f'##DGVa_experiment_description=<ID={other},Type=Discovery,SubmitterExperimentIds="1">'
+                  for other in ('D1', 'D2')]
     if sample:
         lines += [f'##DGVa_sample={sample}', f'##DGVa_sample_type={sample_type}']
     header = '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO'
@@ -118,6 +121,16 @@ def test_analyses_and_files(tmp_path):
     assert 'method Oligo aCGH; analysis Probe signal intensity' in calls['description']
     assert [entry['fileName'] for entry in document['files']] == ['estd1_a.regions.vcf', 'estd1_a.s1.calls.vcf']
     assert document['statements'] == [{'statement': DATA_ACCESS_STATEMENT, 'acknowledgement': True}]
+
+
+def test_several_platforms_are_joined_with_a_bar_in_the_analysis_description(tmp_path):
+    files = [vcf(tmp_path, 'estd1_a.calls.vcf', description='D1')]
+    # one experiment on two platforms, one of them with a comma in its name
+    experiments = ((1, 'Discovery', 'SNP array', 'SNP genotyping analysis', 'ISCA 44K 024614, v2'),
+                   (1, 'Discovery', 'SNP array', 'SNP genotyping analysis', 'Affymetrix CytoScan HD'))
+    document, _ = build(tmp_path, files, rows(experiments=experiments))
+    assert files[0].description == 'D1'
+    assert 'platform Affymetrix CytoScan HD | ISCA 44K 024614, v2.' in document['analysis'][0]['description']
 
 
 def test_real_sample_is_listed_in_its_calls_analysis_and_the_regions(tmp_path):

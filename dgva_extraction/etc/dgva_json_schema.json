@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/EBIvariation/dgva-extraction/dgva_json_schema/1.0.0",
+  "$id": "https://github.com/EBIvariation/dgva-extraction/dgva_json_schema/2.0.0",
   "title": "DGVa study metadata",
   "description": "Every DGVa metadata value of one study, as DGVa stored it, and what its VCFs cannot hold. Written by dgva-extraction (docs/dgva-json.md).",
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": "1.0.0",
+      "const": "2.0.0",
       "description": "Version of this schema"
     },
     "studyAccession": {
@@ -547,9 +547,41 @@
             "type": "string",
             "description": "Type of the experiments [derived: merged experiment descriptions]"
           },
-          "description": {
-            "type": "string",
-            "description": "Method type; analysis type; detection method; platforms [derived: merged experiment descriptions]"
+          "methodTypes": {
+            "type": "array",
+            "description": "Method types of the merged experiments",
+            "items": {
+              "type": "string",
+              "description": "Method types [derived: merged experiment descriptions]"
+            },
+            "minItems": 1
+          },
+          "analysisTypes": {
+            "type": "array",
+            "description": "Analysis types of the merged experiments",
+            "items": {
+              "type": "string",
+              "description": "Analysis types [derived: merged experiment descriptions]"
+            },
+            "minItems": 1
+          },
+          "detectionMethods": {
+            "type": "array",
+            "description": "Detection methods of the merged experiments",
+            "items": {
+              "type": "string",
+              "description": "Detection methods [derived: merged experiment descriptions]"
+            },
+            "minItems": 1
+          },
+          "platforms": {
+            "type": "array",
+            "description": "Platforms of the merged experiments",
+            "items": {
+              "type": "string",
+              "description": "Platforms [derived: merged experiment descriptions]"
+            },
+            "minItems": 1
           },
           "submitterExperimentIds": {
             "type": "array",

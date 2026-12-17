@@ -19,10 +19,10 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import yaml
 
-from dgva_extraction.experiment_descriptions import Descriptions, description_sort_key
+from dgva_extraction.experiment_descriptions import DESCRIPTION_PARTS, Descriptions
 from dgva_extraction.study_reader import REMAPPED_FILE_PART, SideListEntry
 
-SCHEMA_VERSION = '1.0.0'
+SCHEMA_VERSION = '2.0.0'
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 SCHEMA_PATH = os.path.join(PACKAGE_DIR, 'etc', 'dgva_json_schema.json')
 FILES_NOT_RECOVERED_PATH = os.path.join(PACKAGE_DIR, 'etc', 'submitted_files_not_recovered.yaml')
@@ -253,9 +253,13 @@ SECTIONS: Tuple[Section, ...] = (
                       'V1... (validation), G1... (genotyping)', column='description_id'),
                 Value('derived: merged experiment descriptions', 'experimentType', 'Type of the experiments',
                       column='experiment_type'),
-                Value('derived: merged experiment descriptions', 'description',
-                      'Method type; analysis type; detection method; platforms', column='description'),
             ), row_id='description_id', children=(
+                *(Section(key, f'experiment_description_{part}s', f'{label} of the merged experiments', flat=True,
+                          values=(Value('derived: merged experiment descriptions', key[:-1], label, column=part),))
+                  for key, part, label in (('methodTypes', 'method_type', 'Method types'),
+                                           ('analysisTypes', 'analysis_type', 'Analysis types'),
+                                           ('detectionMethods', 'detection_method', 'Detection methods'),
+                                           ('platforms', 'platform_name', 'Platforms'))),
                 Section('submitterExperimentIds', 'experiment_description_members', 'The merged experiments',
                         flat=True, values=(Value('derived: merged experiment descriptions', 'submitterExperimentId',
                                                  'Submitter experiment ID', 'integer',
@@ -517,7 +521,7 @@ def extra_rows(database, study, extraction_dir, rows: Dict[str, List[dict]]) -> 
     for row in rows.get('dgva_json_experiments', ()):
         row['experiment_description_id'] = descriptions.description_of.get(row['experiment_id'])
     return {
-        **description_rows(descriptions),
+        **description_rows(study, descriptions),
         'study_side_list': list(database.stream('study_side_list', {'study': study})),
         'pseudo_samples': pseudo_sample_rows(os.path.join(extraction_dir, f'{study}.samples.tsv')),
         'placement_side_lists': placement_side_list_rows(study, extraction_dir),
@@ -525,21 +529,18 @@ def extra_rows(database, study, extraction_dir, rows: Dict[str, List[dict]]) -> 
     }
 
 
-def description_rows(descriptions: Descriptions):
-    groups: Dict[str, dict] = {}
-    for row in descriptions.rows():
-        group = groups.setdefault(row['description_id'], {
-            'description_id': row['description_id'], 'experiment_type': row['experiment_type'],
-            'description': '; '.join(row[part] for part in ('method_type', 'analysis_type', 'detection_method',
-                                                            'platform_name'))})
-        group.setdefault('members', []).append(row['submitter_experiment_id'])
-    ordered = sorted(groups.values(), key=lambda group: description_sort_key(group['description_id']))
-    return {
-        'experiment_descriptions': [{key: group[key] for key in ('description_id', 'experiment_type', 'description')}
-                                    for group in ordered],
-        'experiment_description_members': [{'parent_id': group['description_id'], 'submitter_experiment_id': member}
-                                           for group in ordered for member in sorted(group['members'])],
-    }
+def description_rows(study, descriptions: Descriptions):
+    """The study's merged descriptions, with each part's values and the merged experiments as child rows: the same
+    fields as the calls VCF's ##DGVa_experiment_description lines."""
+    merged = descriptions.merged(study)
+    rows = {'experiment_descriptions': [{'description_id': group.description_id,
+                                         'experiment_type': group.experiment_type} for group in merged],
+            'experiment_description_members': [{'parent_id': group.description_id, 'submitter_experiment_id': member}
+                                               for group in merged for member in sorted(group.submitter_ids)]}
+    for part in DESCRIPTION_PARTS:
+        rows[f'experiment_description_{part}s'] = [{'parent_id': group.description_id, part: value}
+                                                   for group in merged for value in group.parts[part]]
+    return rows
 
 
 def pseudo_sample_rows(path):

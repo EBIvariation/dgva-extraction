@@ -48,6 +48,14 @@ def vcf_ids(path):
     return [line.split('\t')[2] for line in path.read_text().splitlines() if not line.startswith('#')]
 
 
+def records(path):
+    return [line for line in path.read_text().splitlines() if not line.startswith('#')]
+
+
+def record_info(line):
+    return dict(item.partition('=')[::2] for item in line.split('\t')[7].split(';'))
+
+
 def test_extract_writes_regions_and_calls_apart_and_reconciles_the_counts(run_extract, tmp_path):
     status, prefix = run_extract(sample_study_rows(), tmp_path / 'out')
     assert status == 0
@@ -122,7 +130,26 @@ def test_calls_are_split_by_experiment_description(run_extract, tmp_path):
     d1, d2 = out / 'estd1_GCA_TEST.1_D1.calls.vcf', out / 'estd1_GCA_TEST.1_D2.calls.vcf'
     assert not (out / 'estd1_GCA_TEST.1.calls.vcf').exists()
     assert vcf_ids(d1) == ['essv2', 'essv4'] and vcf_ids(d2) == ['essv3']
-    assert '##DGVa_experiment_description=D2' in d2.read_text()
+    assert '##DGVa_calls_experiment_description=D2' in d2.read_text()
+    # each calls VCF describes its own description and the validations its records name
+    d1_line = ('##DGVa_experiment_description=<ID=D1,Type=Discovery,MethodType="Oligo aCGH",'
+               'AnalysisType="Probe signal intensity",DetectionMethod="Log2 ratio",Platform="Agilent 244K",'
+               'SubmitterExperimentIds="1">')
+    d2_line = ('##DGVa_experiment_description=<ID=D2,Type=Discovery,MethodType="Oligo aCGH",'
+               'AnalysisType="Probe signal intensity",DetectionMethod="Log2 ratio",Platform="Illumina 1M",'
+               'SubmitterExperimentIds="2">')
+    v1_line = ('##DGVa_experiment_description=<ID=V1,Type=Validation,MethodType="PCR",'
+               'AnalysisType="Probe signal intensity",DetectionMethod="Log2 ratio",Platform="Agilent 244K",'
+               'SubmitterExperimentIds="3">')
+    for vcf, expected in ((d1, [d1_line]), (d2, [d2_line, v1_line])):
+        assert [line for line in vcf.read_text().splitlines()
+                if line.startswith('##DGVa_experiment_description=')] == expected
+    # every call carries its description, which survives a merge of VCFs
+    # Number=.: one value per call, but merged records of one variant can join their IDs
+    assert '##INFO=<ID=EXPERIMENT_DESCRIPTION,Number=.,Type=String,' in d1.read_text()
+    assert [record_info(line)['EXPERIMENT_DESCRIPTION'] for line in records(d1)] == ['D1', 'D1']
+    assert [record_info(line)['EXPERIMENT_DESCRIPTION'] for line in records(d2)] == ['D2']
+    assert '##DGVa_experiment_description' not in (out / 'estd1_GCA_TEST.1.regions.vcf').read_text()
     assert '##INFO=<ID=VALIDATION_RESULT' in d2.read_text() and 'VALIDATION_RESULT=V1:Pass' in d2.read_text()
     assert 'VALIDATION_RESULT' not in d1.read_text()
     stats = (out / 'estd1_GCA_TEST.1.stats.tsv').read_text()
@@ -140,7 +167,7 @@ def test_single_description_keeps_the_plain_calls_file_name(run_extract, tmp_pat
     status, _ = run_extract(sample_study_rows(), tmp_path / 'out')
     assert status == 0
     calls = tmp_path / 'out' / 'estd1_GCA_TEST.1.calls.vcf'
-    assert '##DGVa_experiment_description=D1' in calls.read_text()
+    assert '##DGVa_calls_experiment_description=D1' in calls.read_text()
 
 
 def sample_link(link_type, link_id, name, calls):

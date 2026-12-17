@@ -23,7 +23,8 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set
 
 from dgva_extraction.biosample_lookup import BioSampleLookup
-from dgva_extraction.experiment_descriptions import CALLING_TYPES, Descriptions, description_sort_key
+from dgva_extraction.experiment_descriptions import (CALLING_TYPES, CALLS_DESCRIPTION_KEY, VALUE_SEPARATOR,
+                                                    Descriptions, description_sort_key)
 from dgva_extraction.reference_genome import parse_report_header
 from dgva_extraction.sample_routing import SAMPLE, SAMPLESET, unspecified_name
 from dgva_extraction.study_reader import REMAPPED, REMAPPED_FILE_PART
@@ -94,7 +95,8 @@ def read_vcf(path) -> VcfFile:
         for line in handle:
             if line.startswith('##'):
                 key, _, value = line[2:].rstrip('\n').partition('=')
-                if key.startswith('DGVa_'):
+                # A structured line (the study's experiment descriptions) describes, it isn't one value per file.
+                if key.startswith('DGVa_') and not value.startswith('<'):
                     meta[key] = value
             elif line.startswith('#CHROM'):
                 columns = line.rstrip('\n').split('\t')[9:]
@@ -104,7 +106,7 @@ def read_vcf(path) -> VcfFile:
         raise MetadataError(f'{path} has no ##DGVa_assembly or ##DGVa_records line: not written by extract')
     if meta.get('DGVa_placements') == REMAPPED:
         raise MetadataError(f'{path} holds DGVa\'s remapped placements: never submitted (decision D3)')
-    return VcfFile(path, meta['DGVa_assembly'], meta['DGVa_records'], meta.get('DGVa_experiment_description'),
+    return VcfFile(path, meta['DGVa_assembly'], meta['DGVa_records'], meta.get(CALLS_DESCRIPTION_KEY),
                    meta.get('DGVa_sample'), meta.get('DGVa_sample_type'), columns, chromosomes)
 
 
@@ -384,7 +386,7 @@ class MetadataBuilder:
         groups = defaultdict(list)
         for vcf in self.files:
             if vcf.records == 'calls' and not vcf.description:
-                raise MetadataError(f'{vcf.path} has no ##DGVa_experiment_description line')
+                raise MetadataError(f'{vcf.path} has no ##{CALLS_DESCRIPTION_KEY} line')
             groups[self.alias_of(vcf)].append(vcf)
         order = sorted(groups, key=lambda alias: (groups[alias][0].assembly, groups[alias][0].records != 'regions',
                                                   description_sort_key(groups[alias][0].description or 'D0')))
@@ -442,7 +444,7 @@ class MetadataBuilder:
         platforms = sorted(value for value in parts['platform_name'] if value.lower() not in PLACEHOLDERS)
         software = sorted(parts['detection_method'])
         submitter_ids = ', '.join(str(item.submitter_id) for item in sorted(experiments, key=lambda e: e.submitter_id))
-        details = '; '.join(f'{label} {", ".join(sorted(parts[part]))}'
+        details = '; '.join(f'{label} {VALUE_SEPARATOR.join(sorted(parts[part]))}'
                             for label, part in (('method', 'method_type'), ('analysis', 'analysis_type'),
                                                 ('detection', 'detection_method'), ('platform', 'platform_name'))
                             if parts[part])
