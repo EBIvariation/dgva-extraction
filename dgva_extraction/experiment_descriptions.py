@@ -14,6 +14,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List
 
+from dgva_extraction.vcf_definitions import quote_header_text
+
 
 # Prefix of a merged experiment description's ID, per experiment type.
 DESCRIPTION_PREFIXES = {'Discovery': 'D', 'Validation': 'V', 'Genotyping': 'G'}
@@ -65,11 +67,6 @@ class MergedDescription:
         fields += [f'{label}={quote_header_text(self.text(part))}' for label, part in HEADER_FIELDS if self.parts[part]]
         fields.append(f'SubmitterExperimentIds={quote_header_text(",".join(map(str, self.submitter_ids)))}')
         return '<' + ','.join(fields) + '>'
-
-
-def quote_header_text(value):
-    """A meta-information value in double quotes, with '\\' and '"' escaped (VCF 4.4, section 1.4)."""
-    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
 @dataclass

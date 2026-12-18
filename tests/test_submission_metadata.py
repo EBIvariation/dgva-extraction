@@ -5,6 +5,7 @@ import pytest
 
 from dgva_extraction.biosample_lookup import BioSampleLookup
 from dgva_extraction.experiment_descriptions import Descriptions
+from dgva_extraction.sample_routing import VcfSample, sample_header_value
 from dgva_extraction.submission_metadata import (CURATION, DATA_ACCESS_STATEMENT, GENOTYPING_BY_ARRAY, GENOTYPING_BY_SEQUENCING,
                                       WHOLE_GENOME_SEQUENCING, Assembly, MetadataBuilder, MetadataError,
                                       StudyMetadataRows, experiment_type, read_vcf, write_reference_subset)
@@ -27,7 +28,7 @@ def vcf(tmp_path, name, records='calls', description='D1', sample=None, sample_t
         lines += [f'##DGVa_experiment_description=<ID={other},Type=Discovery,SubmitterExperimentIds="1">'
                   for other in ('D1', 'D2')]
     if sample:
-        lines += [f'##DGVa_sample={sample}', f'##DGVa_sample_type={sample_type}']
+        lines.append(f'##SAMPLE={sample_header_value("estd1", VcfSample(sample, sample_type, None, None, 1))}')
     header = '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO'
     lines.append(header + (f'\tFORMAT\t{sample}' if sample else ''))
     lines += [f'{chromosome}\t1\t.\tA\t<DEL>\t.\t.\t.' for chromosome in chromosomes]

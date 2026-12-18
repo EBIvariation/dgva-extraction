@@ -55,7 +55,7 @@ class FakeDatabase:
     def __init__(self, records=(), translocations=(), side_list=(), multi_placements=(),
                  experiments=DEFAULT_EXPERIMENTS, call_samples=(), taxonomy_id=9606, multi_links=(),
                  allele_frequencies=(), phenotypes=(), external_links=(), sequence_links=(), allele_counts=(),
-                 breakpoint_orders=()):
+                 breakpoint_orders=(), samplesets=()):
         self.results = {'study_records': list(records), 'translocation_regions': list(translocations),
                         'study_side_list': list(side_list), 'multi_placement_variants': list(multi_placements),
                         'study_experiments': list(experiments), 'study_call_samples': list(call_samples),
@@ -64,7 +64,8 @@ class FakeDatabase:
                         'study_allele_frequencies': list(allele_frequencies),
                         'study_phenotypes': list(phenotypes), 'study_external_links': list(external_links),
                         'study_sequence_links': list(sequence_links), 'study_allele_counts': list(allele_counts),
-                        'study_breakpoint_orders': list(breakpoint_orders)}
+                        'study_breakpoint_orders': list(breakpoint_orders),
+                        'metadata_samplesets': list(samplesets)}
         self.calls = []
 
     def stream(self, name, binds):

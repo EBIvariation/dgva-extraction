@@ -1,6 +1,7 @@
 from factories import experiment_row
 
-from dgva_extraction.experiment_descriptions import DESCRIPTION_KEY, Descriptions, quote_header_text
+from dgva_extraction.experiment_descriptions import DESCRIPTION_KEY, Descriptions
+from dgva_extraction.vcf_definitions import quote_header_text
 
 
 def test_descriptions_are_merged_and_ordered_discovery_genotyping_then_validation():

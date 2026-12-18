@@ -7,7 +7,7 @@ from typing import Callable, Dict, List, Optional
 from dgva_extraction.study_edge_cases import informative_breakpoint_orders
 from dgva_extraction.experiment_descriptions import Descriptions
 from dgva_extraction.extraction_errors import ExtractionError
-from dgva_extraction.sample_routing import StudySamples
+from dgva_extraction.sample_routing import SAMPLESET, StudySamples
 
 # One INFO key per supporting sequence type (VAR_CALL_SUPPORT_EXT_LINK.SEQUENCE_TYPE); another type fails the study.
 SEQUENCE_LINK_KEYS = {
@@ -57,6 +57,8 @@ class StudyLookups:
     allele_counts: Dict[str, Dict[str, List[int]]] = field(default_factory=dict)
     # accession -> {parent region: order}, the orders that carry information (study_edge_cases).
     breakpoint_orders: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    # sampleset ID -> its metadata_samplesets.sql row: name, size, population and sex of the pools, for ##SAMPLE.
+    samplesets: Dict[int, dict] = field(default_factory=dict)
 
     @classmethod
     def read(cls, database, study, assembly, counts: Counter) -> 'StudyLookups':
@@ -70,6 +72,9 @@ class StudyLookups:
         taxonomy = [row['assembly_taxonomy_id'] for row in database.stream('assembly_taxonomy', {'assembly': assembly})]
         lookups = cls(descriptions, study_samples,
                       taxonomy_id=int(taxonomy[0]) if taxonomy and taxonomy[0] is not None else None)
+        # Only a study with a sampleset column needs its samplesets (a small table, by study).
+        if any(sample.sample_type == SAMPLESET for sample in study_samples.samples):
+            lookups.samplesets = {row['sampleset_id']: row for row in stream('metadata_samplesets')}
         for row in stream('study_multi_link_calls'):
             lookups.multi_links.setdefault(row['accession'], {'sample': [], 'sampleset': []})[row['link_type']].append(
                 row['name'])

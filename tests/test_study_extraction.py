@@ -31,7 +31,7 @@ def test_several_descriptions_and_samples_each_get_their_vcf(tmp_path, genome):
     study = extraction(tmp_path, genome, ('D1', 'D2'))
     writer = study.writer_for(call(experiment_description='D2'), sample='S1')
     assert written_path(writer) == 'estd1_GCA_TEST.1_D2.S1.calls.vcf'
-    assert ('DGVa_sample_type', 'sample') in writer.meta_lines
+    assert ('SAMPLE', '<ID=S1,Type=Sample,Description="DGVa sample S1 of study estd1">') in writer.meta_lines
     assert study.writer_for(call(experiment_description='D2'), sample='S1') is writer
     assert set(study.writers) == {'calls_D2.S1'}
 

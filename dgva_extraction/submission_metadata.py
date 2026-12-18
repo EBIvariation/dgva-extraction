@@ -26,7 +26,8 @@ from dgva_extraction.biosample_lookup import BioSampleLookup
 from dgva_extraction.experiment_descriptions import (CALLING_TYPES, CALLS_DESCRIPTION_KEY, VALUE_SEPARATOR,
                                                     Descriptions, description_sort_key)
 from dgva_extraction.reference_genome import parse_report_header
-from dgva_extraction.sample_routing import SAMPLE, SAMPLESET, unspecified_name
+from dgva_extraction.sample_routing import (SAMPLE, SAMPLE_HEADER_KEY, SAMPLESET, placeholder_description,
+                                            pool_description, sample_type_of_header, unspecified_name)
 from dgva_extraction.study_reader import REMAPPED, REMAPPED_FILE_PART
 
 SCHEMA_URL = 'https://raw.githubusercontent.com/EBIvariation/eva-sub-cli/refs/tags/v0.7.1/eva_sub_cli/etc/eva_schema.json'
@@ -87,16 +88,19 @@ class VcfFile:
 
 
 def read_vcf(path) -> VcfFile:
-    """The ##DGVa_* header lines, the sample columns and the chromosomes of a VCF written by `extract`."""
+    """The ##DGVa_* and ##SAMPLE header lines, the sample columns and the chromosomes of a VCF written by `extract`."""
     meta = {}
+    sample_type = None
     columns = []
     chromosomes = set()
     with open(path) as handle:
         for line in handle:
             if line.startswith('##'):
                 key, _, value = line[2:].rstrip('\n').partition('=')
-                # A structured line (the study's experiment descriptions) describes, it isn't one value per file.
-                if key.startswith('DGVa_') and not value.startswith('<'):
+                if key == SAMPLE_HEADER_KEY:
+                    sample_type = sample_type_of_header(value)
+                # A structured line (the experiment descriptions) describes, it isn't one value per file.
+                elif key.startswith('DGVa_') and not value.startswith('<'):
                     meta[key] = value
             elif line.startswith('#CHROM'):
                 columns = line.rstrip('\n').split('\t')[9:]
@@ -107,7 +111,8 @@ def read_vcf(path) -> VcfFile:
     if meta.get('DGVa_placements') == REMAPPED:
         raise MetadataError(f'{path} holds DGVa\'s remapped placements: never submitted (decision D3)')
     return VcfFile(path, meta['DGVa_assembly'], meta['DGVa_records'], meta.get(CALLS_DESCRIPTION_KEY),
-                   meta.get('DGVa_sample'), meta.get('DGVa_sample_type'), columns, chromosomes)
+                   # the sample's exact name is its column: the ##SAMPLE ID may be in its file-name form
+                   columns[0] if sample_type and columns else None, sample_type, columns, chromosomes)
 
 
 def study_vcfs(study, directory) -> List[VcfFile]:
@@ -554,9 +559,7 @@ class MetadataBuilder:
         taxonomy, species = self.taxonomy(taxonomy_id, None)
         characteristics = {
             'title': _text(f'Pseudo-sample for DGVa sampleset {name} of study {self.study}'),
-            'description': _text(f'DGVa sampleset {name} of study {self.study}: a pool of {size} samples, not an '
-                                 f'individual. Its calls were submitted for the sampleset without an individual '
-                                 f'sample.'),
+            'description': _text(pool_description(self.study, name, size)),
             **self.organism(taxonomy, species),
         }
         for key, column in (('sampleset name', 'sampleset_name'), ('sampleset size', 'sampleset_size'),
@@ -572,8 +575,7 @@ class MetadataBuilder:
 
     def unspecified_characteristics(self, study_level=False):
         taxonomy, species = self.taxonomy(None, None)
-        description = (f'DGVa study {self.study}: calls submitted without a sample or a sampleset. The samples they '
-                       f'come from are not recorded.')
+        description = placeholder_description(self.study)
         if study_level:
             description = (f'DGVa study {self.study}: no call has a sample or a sampleset. Stands for the study\'s '
                            f'unrecorded samples; not an individual.')
