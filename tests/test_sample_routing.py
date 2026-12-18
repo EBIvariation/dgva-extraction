@@ -2,7 +2,9 @@
 import pytest
 
 from dgva_extraction.genotype import GenotypeError, PloidyMap
-from dgva_extraction.sample_routing import SampleError, SampleRouter, StudySamples, file_name_part, unspecified_name
+from dgva_extraction.sample_routing import (SAMPLE, SAMPLESET, UNSPECIFIED, SampleError, SampleRouter, StudySamples,
+                                            VcfSample, file_name_part, sample_header_value, sample_type_of_header,
+                                            unspecified_name)
 from factories import call
 
 
@@ -138,3 +140,30 @@ def test_allele_copy_numbers_must_match_the_ploidy():
         router(ROWS).per_sample_records(call(call_samples=('S1',), copy_number='1,2,3'))
     with pytest.raises(CopyNumberError, match='ploidy 1'):
         router(ROWS, organelles={'MT'}).per_sample_records(call(chromosome='MT', call_samples=('S1',), copy_number='1,2'))
+
+
+# --- The ##SAMPLE line ---
+
+def test_sample_line_of_each_type_reads_back_its_type():
+    lines = {sample_type: sample_header_value('estd1', VcfSample(name, sample_type, 1, None, 1))
+             for name, sample_type in (('NA1', SAMPLE), ('1', SAMPLESET), ('estd1_unspecified_samples', UNSPECIFIED))}
+    assert lines[SAMPLE] == '<ID=NA1,Type=Sample,Description="DGVa sample NA1 of study estd1">'
+    assert lines[SAMPLESET].startswith('<ID=1,Type=Pool,Description="DGVa sampleset 1 of study estd1: a pool of '
+                                       'samples, not an individual.')
+    assert lines[UNSPECIFIED].startswith('<ID=estd1_unspecified_samples,Type=Placeholder,Description=')
+    assert {sample_type: sample_type_of_header(line) for sample_type, line in lines.items()} == {
+        SAMPLE: SAMPLE, SAMPLESET: SAMPLESET, UNSPECIFIED: UNSPECIFIED}
+
+
+def test_pool_line_carries_the_sampleset_fields_it_has():
+    row = {'sampleset_name': 'OPGP "Ontario"', 'sampleset_size': 52.0, 'sampleset_population': '',
+           'sampleset_sex': 'Both'}
+    line = sample_header_value('nstd101', VcfSample('1', SAMPLESET, 21, None, 7), row)
+    assert line.startswith('<ID=1,Type=Pool,SamplesetName="OPGP \\"Ontario\\"",SamplesetSize=52,Sex="Both",'
+                           'Description="DGVa sampleset 1 of study nstd101: a pool of 52 samples,')
+    assert 'Population' not in line
+
+
+def test_a_name_vcf_validator_refuses_as_an_id_keeps_its_exact_form_in_sample_name():
+    line = sample_header_value('estd1', VcfSample('POOL A/1', SAMPLESET, 9, None, 1))
+    assert line.startswith('<ID=POOL_A_1,Type=Pool,SampleName="POOL A/1",')

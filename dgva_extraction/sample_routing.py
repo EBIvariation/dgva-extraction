@@ -14,6 +14,12 @@ VCF 4.4 section 5.6: one <CNV> ALT allele per distinct value with INFO CN, GT fr
 their sum. INFO CN holds allele-specific copy numbers only, so a total copy number in a VCF with no sample column has
 no place: the record is refused (none in the sample studies). A name that two samples share, or a pseudo-sample name
 equal to a sample's, fails the study rather than being renamed.
+
+Each per-sample VCF describes its column in a VCF 4.4 ##SAMPLE line (sample_header_value): Type Sample, Pool (a
+sampleset pseudo-sample, with the sampleset's name, size, population and sex) or Placeholder
+(<study>_unspecified_samples), and a Description worded as in the eva-sub-cli metadata JSON. vcf_validator allows
+only letters, digits, '.', '_', '-' and '+' in an ID, so a name with other characters gets the file-name form as its
+ID and keeps its exact form in SampleName.
 """
 import dataclasses
 import re
@@ -22,10 +28,18 @@ from typing import Dict, Iterable, List, Optional
 
 from dgva_extraction.genotype import GenotypeError, PloidyMap, genotype
 from dgva_extraction.variant_record import VariantRecord
+from dgva_extraction.vcf_definitions import quote_header_text
 
 SAMPLE = 'sample'
 SAMPLESET = 'sampleset'
 UNSPECIFIED = 'unspecified'
+# The ##SAMPLE line's Type for each kind of sample column, and back.
+SAMPLE_HEADER_KEY = 'SAMPLE'
+HEADER_TYPES = {SAMPLE: 'Sample', SAMPLESET: 'Pool', UNSPECIFIED: 'Placeholder'}
+SAMPLE_TYPES_OF_HEADER = {header_type: sample_type for sample_type, header_type in HEADER_TYPES.items()}
+# The pool fields of a ##SAMPLE line, from metadata_samplesets.sql.
+POOL_FIELDS = (('SamplesetName', 'sampleset_name'), ('SamplesetSize', 'sampleset_size'),
+               ('Population', 'sampleset_population'), ('Sex', 'sampleset_sex'))
 
 
 class CopyNumberError(ValueError):
@@ -53,6 +67,57 @@ class VcfSample:
 
 def unspecified_name(study):
     return f'{study}_unspecified_samples'
+
+
+def sample_description(study, name):
+    return f'DGVa sample {name} of study {study}'
+
+
+def pool_description(study, name, size):
+    """A sampleset pseudo-sample, in the VCF and in the eva-sub-cli metadata JSON."""
+    if size in (None, ''):
+        pool = 'a pool of samples'
+    else:
+        pool = f'a pool of {int(size) if float(size).is_integer() else size} samples'
+    return (f'DGVa sampleset {name} of study {study}: {pool}, not an individual. Its calls were submitted for the '
+            f'sampleset without an individual sample.')
+
+
+def placeholder_description(study):
+    """<study>_unspecified_samples, in the VCF and in the eva-sub-cli metadata JSON."""
+    return (f'DGVa study {study}: calls submitted without a sample or a sampleset. The samples they come from are not '
+            f'recorded.')
+
+
+def sample_header_value(study, sample: 'VcfSample', sampleset: Optional[dict] = None):
+    """The value of a per-sample VCF's ##SAMPLE line: ID (the sample column), Type, the pool's fields when DGVa has
+    them, and Description. `sampleset` is the sample's metadata_samplesets.sql row, for a pool."""
+    header_id = file_name_part(sample.name)
+    fields = [f'ID={header_id}', f'Type={HEADER_TYPES[sample.sample_type]}']
+    if header_id != sample.name:
+        fields.append(f'SampleName={quote_header_text(sample.name)}')
+    if sample.sample_type == SAMPLESET:
+        row = sampleset or {}
+        fields += [f'{label}={pool_field_text(column, row[column])}' for label, column in POOL_FIELDS
+                   if row.get(column) not in (None, '')]
+        description = pool_description(study, sample.name, row.get('sampleset_size'))
+    elif sample.sample_type == UNSPECIFIED:
+        description = placeholder_description(study)
+    else:
+        description = sample_description(study, sample.name)
+    fields.append(f'Description={quote_header_text(description)}')
+    return '<' + ','.join(fields) + '>'
+
+
+def pool_field_text(column, value):
+    """The size as a number; the other pool fields quoted."""
+    return str(int(value)) if column == 'sampleset_size' else quote_header_text(value)
+
+
+def sample_type_of_header(value):
+    """The sample type (sample, sampleset, unspecified) of a ##SAMPLE line written by sample_header_value."""
+    match = re.search(r'[<,]Type=([^,>]*)', value)
+    return SAMPLE_TYPES_OF_HEADER.get(match.group(1)) if match else None
 
 
 def file_name_part(name):

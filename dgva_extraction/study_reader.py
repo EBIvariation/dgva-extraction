@@ -152,6 +152,10 @@ class StudyReader:
         return self.lookups.study_samples if self.lookups else None
 
     @property
+    def samplesets(self):
+        return self.lookups.samplesets if self.lookups else {}
+
+    @property
     def taxonomy_id(self):
         return self.lookups.taxonomy_id if self.lookups else None
 

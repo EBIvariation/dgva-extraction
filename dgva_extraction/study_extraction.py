@@ -24,7 +24,8 @@ from dgva_extraction.extraction_errors import ExtractionError
 from dgva_extraction.study_reader import write_side_list
 from dgva_extraction.reference_genome import ReferenceLookupError
 from dgva_extraction.report_helpers import peak_memory_mb, write_rows
-from dgva_extraction.sample_routing import CopyNumberError, SampleRouter, VcfSample, file_name_part
+from dgva_extraction.sample_routing import (SAMPLE_HEADER_KEY, CopyNumberError, SampleRouter, VcfSample,
+                                            file_name_part, sample_header_value)
 from dgva_extraction.vcf_writer import HandlePool, StudyVcfWriter, VcfLineBuilder
 
 logger = log_cfg.get_logger(__name__)
@@ -59,6 +60,7 @@ class StudyExtraction:
         # Label -> writer: 'regions', then 'calls[_<description>][.<sample>]'.
         self.writers = {}
         self.samples_of = {}
+        self.samplesets = {}
         self.calling_descriptions = ()
         self.descriptions = None
         # Calls writer label -> the description IDs its header describes: its own and its records' validations.
@@ -76,6 +78,7 @@ class StudyExtraction:
         self.calling_descriptions = reader.descriptions.calling_descriptions(self.study)
         self.descriptions = reader.descriptions
         self.samples_of = {sample.name: sample for sample in reader.study_samples.samples}
+        self.samplesets = reader.samplesets
         if self.study_files:
             write_experiment_descriptions(os.path.join(self.output_dir, f'{self.study}.experiment_descriptions.tsv'),
                                           reader.descriptions)
@@ -115,7 +118,9 @@ class StudyExtraction:
         if sample is not None:
             label += f'.{file_name_part(sample)}'
             path += f'.{file_name_part(sample)}'
-            extra_meta += [('DGVa_sample', sample), ('DGVa_sample_type', self.samples_of[sample].sample_type)]
+            vcf_sample = self.samples_of[sample]
+            extra_meta.append((SAMPLE_HEADER_KEY, sample_header_value(self.study, vcf_sample,
+                                                                      self.samplesets.get(vcf_sample.link_id))))
             line_builder = VcfLineBuilder(self.genome, self.builder.key_table, self.builder.alleles, samples=[sample])
         if label not in self.writers:
             self._new_writer(label, f'{path}{self.file_part}.calls.vcf', 'calls', extra_meta, line_builder)

@@ -9,6 +9,12 @@ import yaml
 
 from dgva_extraction.variant_record import is_so_id, normalise_so_term
 
+
+def quote_header_text(value):
+    """A meta-information value in double quotes, with '\\' and '"' escaped (VCF 4.4, section 1.4)."""
+    return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
 VALID_TYPES = {'Integer', 'Float', 'Flag', 'Character', 'String'}
 # Characters with a special meaning in INFO and FORMAT values (VCF 4.4, section 1.2: percent encoding). ':' is a
 # delimiter in FORMAT values only.

@@ -210,7 +210,7 @@ def test_remapped_calls_are_split_per_sample_as_the_submitted_ones(run_remapping
     s1, s2 = (output / f'nstd1_{OTHER}.{name}.remapped.calls.vcf' for name in ('S1', 'S2'))
     assert [line[2] for line in vcf_lines(s1)] == ['nssv1'] and [line[2] for line in vcf_lines(s2)] == ['nssv2']
     text = s1.read_text()
-    assert '##DGVa_placements=remapped' in text and '##DGVa_sample=S1' in text
+    assert '##DGVa_placements=remapped' in text and '##SAMPLE=<ID=S1,Type=Sample,' in text
     assert [line[8:] for line in vcf_lines(s1)] == [['GT:CN', '0/1:1']]
     # The study's samples and descriptions files are extract's: the remappings don't write them.
     assert not (output / 'nstd1.samples.tsv').exists()

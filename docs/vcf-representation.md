@@ -273,7 +273,29 @@ Implemented in sprint 4, ticket 17 (2026-12-03, `dgva_extraction/samples.py`):
   study has several calls analyses (ticket 16). In the sample part, characters other than letters, digits, `.`, `-`
   and `_` become `_`. Two samples whose names, or file names, are the same fail the study. Some studies use bare
   numbers as sample IDs (`nstd83`: `1` to `10`), which are valid VCF sample names.
-- **Header lines:** `##DGVa_sample=<name>` and `##DGVa_sample_type=sample|sampleset|unspecified`.
+- **Header line (decided 2026-12-18, ticket 33):** one VCF 4.4 `##SAMPLE` line describes the file's sample column. It
+  replaced `##DGVa_sample` and `##DGVa_sample_type`.
+
+  ```
+  ##SAMPLE=<ID=NA06985,Type=Sample,Description="DGVa sample NA06985 of study estd1">
+  ##SAMPLE=<ID=1,Type=Pool,SamplesetName="...",SamplesetSize=52,Population="...",Sex="...",Description="DGVa sampleset 1 of study nstd101: a pool of 52 samples, not an individual. Its calls were submitted for the sampleset without an individual sample.">
+  ##SAMPLE=<ID=estd1_unspecified_samples,Type=Placeholder,Description="DGVa study estd1: calls submitted without a sample or a sampleset. The samples they come from are not recorded.">
+  ```
+
+  - `Type` says what the column stands for: `Sample` (a DGVa sample; not `Individual`, since a DGVa sample can be a
+    cell line or a tissue), `Pool` (a sampleset pseudo-sample) or `Placeholder` (`<study>_unspecified_samples`).
+  - A `Pool` line carries the sampleset's name, size, population and sex (`metadata_samplesets.sql`, read only for a
+    study with a sampleset column). A field DGVa has no value for is left out; free text is quoted.
+  - The descriptions are worded as in the eva-sub-cli metadata JSON, from one place (`sample_routing.py`). A pool
+    with no size is "a pool of samples".
+  - **The ID:** vcf_validator allows only letters, digits, `.`, `_`, `-` and `+` in an ID, even quoted ("Metadata ID
+    contains a character different from alphanumeric, dot, underscore, dash and plus"). A sample column may hold
+    other characters (`POOL A` is valid there). So such a name gets its file-name form as `ID` (`POOL_A`), already
+    unique within the study, and keeps its exact form in `SampleName="POOL A"`. None in the sample studies.
+  - `metadata` takes the sample's name from the `#CHROM` column and its type from `Type`.
+  - Tried on per-sample files of the sample studies (2026-12-18): valid for vcf_validator 0.10.2 and read by pysam,
+    with `genotype` evidence. A header merge keeps the `##SAMPLE` lines of every sample (by ID), where it kept only
+    the first file's plain `##DGVa_sample` line.
 - **`<study>.samples.tsv`** lists each VCF sample with its type, DGVa ID, BioSample accession and number of calls
   (over all assemblies). It is input for the metadata (ticket 19).
 - **Ploidy:** the assembly's taxonomy ID comes from `GENOME_ASSEMBLY`. Organelle sequences are recognised from the
@@ -419,7 +441,7 @@ meta-information form. A separate line names the file's own description:
 - **Why on the record: merged VCFs keep one header.** htslib's header merge (`bcf_hdr_merge`, used by `bcftools
   merge` and `concat`; tried 2026-12-16) behaves this way:
   - for a plain line, it keeps the first file's value. Merging `nstd37`'s `D1` and `D2` files leaves
-    `##DGVa_calls_experiment_description=D1`, `##DGVa_sample` and `##DGVa_study` of the first file only;
+    `##DGVa_calls_experiment_description=D1` and `##DGVa_study` of the first file only;
   - for a structured line, it keeps the first one of each ID. Within a study the IDs differ, so the merged header
     describes every description involved. Across studies they clash (each study has a `D1` and a `V1`): the second
     study's lines are dropped without a warning, and its `VALIDATION_RESULT=V1:...` then reads as the first study's

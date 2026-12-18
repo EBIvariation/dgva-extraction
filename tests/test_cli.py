@@ -32,8 +32,8 @@ def run_extract(reference_files, tmp_path, monkeypatch):
     config = tmp_path / 'config.yaml'
     config.write_text('DGVA: {host: h, port: 1521, service_name: s, user: u, password: p}\n')
 
-    def run(rows, output_dir, study='estd1', experiments=None, call_samples=(), multi_links=()):
-        options = {'call_samples': call_samples, 'multi_links': multi_links}
+    def run(rows, output_dir, study='estd1', experiments=None, call_samples=(), multi_links=(), samplesets=()):
+        options = {'call_samples': call_samples, 'multi_links': multi_links, 'samplesets': samplesets}
         if experiments is not None:
             options['experiments'] = experiments
         session = FakeSession(rows, **options)
@@ -175,6 +175,41 @@ def sample_link(link_type, link_id, name, calls):
             'calls': calls}
 
 
+def test_each_sample_column_is_described_by_a_sample_line(run_extract, tmp_path):
+    # essv2: sample NA1. essv3: sampleset POOL A only (its pseudo-sample). essv4: neither (the placeholder).
+    links = {'essv2': dict(sample_links=1, sample_name='NA1'),
+             'essv3': dict(sampleset_links=1, sampleset_name='POOL A')}
+    rows = [dict(row, **links.get(row['accession'], {})) for row in sample_study_rows()]
+    call_samples = [sample_link('sample', 1, 'NA1', 1), sample_link('sampleset', 9, 'POOL A', 1),
+                    {'link_type': 'unspecified', 'link_id': None, 'submitter_id': None,
+                     'biosample_accession': None, 'calls': 1}]
+    # the pool's population is unknown: left out
+    samplesets = [{'sampleset_id': 9, 'submitter_sampleset_id': 'POOL A', 'sampleset_name': 'Controls, Ontario',
+                   'sampleset_size': 52, 'sampleset_population': None, 'sampleset_sex': 'Both'}]
+    status, _ = run_extract(rows, tmp_path / 'out', call_samples=call_samples, samplesets=samplesets)
+    assert status == 0
+    out = tmp_path / 'out'
+    expected = {
+        'NA1': '##SAMPLE=<ID=NA1,Type=Sample,Description="DGVa sample NA1 of study estd1">',
+        # vcf_validator allows no space in an ID: the file-name form, and the exact name in SampleName
+        'POOL_A': ('##SAMPLE=<ID=POOL_A,Type=Pool,SampleName="POOL A",SamplesetName="Controls, Ontario",'
+                   'SamplesetSize=52,Sex="Both",'
+                   'Description="DGVa sampleset POOL A of study estd1: a pool of 52 samples, not an individual. Its '
+                   'calls were submitted for the sampleset without an individual sample.">'),
+        'estd1_unspecified_samples': ('##SAMPLE=<ID=estd1_unspecified_samples,Type=Placeholder,Description="DGVa '
+                                      'study estd1: calls submitted without a sample or a sampleset. The samples '
+                                      'they come from are not recorded.">'),
+    }
+    for part, line in expected.items():
+        vcf = out / f'estd1_GCA_TEST.1.{part}.calls.vcf'
+        header = [item for item in vcf.read_text().splitlines() if item.startswith('##SAMPLE')]
+        assert header == [line]
+        errors = vcf_validator_errors(str(vcf))
+        if errors is None:
+            pytest.skip('vcf_validator is not installed')
+        assert errors == []
+
+
 def test_calls_are_written_one_vcf_per_sample_and_pseudo_sample(run_extract, tmp_path):
     # essv2: sample NA1. essv3: samples NA1 and NA2 and sampleset POOL A, written for its samples only.
     links = {'essv2': dict(sample_links=1, sample_name='NA1', zygosity='Heterozygous', zygosity_max='Heterozygous',
@@ -201,7 +236,10 @@ def test_calls_are_written_one_vcf_per_sample_and_pseudo_sample(run_extract, tmp
                                                                                ['GT:CN', '1/.:3']]
     assert [line.split('\t')[8:] for line in unspecified.read_text().splitlines()
             if not line.startswith('#')] == [['GT', '1/.']]
-    assert '##DGVa_sample_type=unspecified' in unspecified.read_text()
+    assert ('##SAMPLE=<ID=estd1_unspecified_samples,Type=Placeholder,Description="DGVa study estd1: calls submitted '
+            'without a sample or a sampleset. The samples they come from are not recorded.">'
+            in unspecified.read_text())
+    assert '##DGVa_sample' not in unspecified.read_text()
     assert 'AF=' not in na1.read_text()
     samples = (out / 'estd1.samples.tsv').read_text().splitlines()
     assert [line.split('\t')[:2] for line in samples[1:]] == [['NA1', 'sample'], ['NA2', 'sample'],
