@@ -179,9 +179,14 @@ header.
 7. **Confidence intervals.**
    - The sources, in order: `CIPOS*`/`CIEND*` (unsigned distances); then `CI_START`/`CI_STOP` (signed in `estd219`,
      unsigned elsewhere; a value with the wrong sign fails the study); then the inner and outer coordinates.
-   - A missing bound is written `.`.
+   - A missing bound is written `.`: a placement with only inner coordinates gets `CIPOS=.,0;CIEND=0,.`, one with
+     only outer coordinates `CIPOS=0,.;CIEND=.,0`, both `IMPRECISE` (reviewed 2026-12-18, ticket 29: as dbVar, see
+     "Confidence intervals compared with dbVar" below).
    - `IMPRECISE` is set when any bound is not 0.
-   - `0,0` intervals are written, without `IMPRECISE`.
+   - **A `0,0` interval is left out** (decided 2026-12-18, ticket 29). It comes from inner = outer = the position,
+     an exact breakpoint, and says nothing the position doesn't. A record whose intervals are all `0,0` is precise.
+     One `0,0` beside a real interval is left out alone (`estd1`: `CIPOS=0,0;CIEND=-33175,0` becomes
+     `CIEND=-33175,0`). dbVar writes these `CIPOS=0,0;CIEND=0,0;IMPRECISE`.
    - **An outer end one base past the contig (decided 2026-12-11, ticket 23):** when the end is given only as an outer
      bound, exactly one base past the contig, with no inner end past it, `END` is the contig's last base and the
      outer bound stays in `CIEND`: `CIEND=.,1`, `IMPRECISE`, `SVLEN` from the moved `END`. These are breakpoints in the
@@ -202,6 +207,31 @@ header.
    - Contigs are written in assembly-report order, and only the ones used are in the header.
 10. **Determinism.** Lines are sorted by contig in assembly-report order, then position, accession and line text.
    Running the writer twice on the same records gives byte-identical files.
+
+### Confidence intervals compared with dbVar (ticket 29, 2026-12-18)
+
+Our VCFs from the sample-studies run (ticket 23), compared record by record with dbVar's VCFs of the same study and
+assembly (`pub/dbVar/data/Homo_sapiens/by_study/vcf/`), calls and regions: `CIPOS`, `CIEND` and `IMPRECISE`.
+
+| Study (assembly) | Pattern | Records compared | Identical |
+|---|---|---|---|
+| `estd212` (GRCh37) | inner only: `CIPOS=.,0;CIEND=0,.;IMPRECISE` | 87,753 | all |
+| `nstd21` (NCBI35) | inner only | 68,028 | all |
+| `estd1` (NCBI35) | inner only, explicit intervals, `0,0` | 28,533 | all but the 743 `0,0`/`0,0` |
+| `estd3` (NCBI36) | outer only: `CIPOS=0,.;CIEND=.,0;IMPRECISE` | 5,115 | all |
+| `nstd106` (GRCh37) | outer only, and precise records | 81,004 | all |
+| `nstd84` (GRCh37) | outer only, `0,0` | 21,440 | all but the 10,376 `0,0`/`0,0` |
+
+- dbVar's GVFs, and DGVa's own GVFs on the EBI FTP, say the same: inner only is
+  `Start_range=.,<start>;End_range=<end>,.`, the outer side unknown. `0,0` is `Start_range=<start>,<start>`.
+- The only difference: dbVar sets `IMPRECISE` on every record with an interval, `0,0` included. Those intervals are
+  now left out (point 7).
+- DGVa's own VCF export (`dgva-pipeline`, `get_vcf_from_archive.pl`, 2016) wrote a missing coordinate as `0`, so an
+  inner-only call read `CIPOS=0,0;CIEND=0,0`, and it never wrote `IMPRECISE` on records. Those VCFs are no longer
+  published.
+- `nstd37` isn't in dbVar's per-study files.
+- Not checked: dbVar's own definition of inner and outer coordinates. Its help pages refuse automated reading.
+- The remapped placements (`docs/remappings.md`) go through the same writer and follow the same rule.
 
 ## File layout and evidence type (agreed 2026-11-19)
 

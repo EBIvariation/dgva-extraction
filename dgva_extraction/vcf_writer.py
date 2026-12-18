@@ -223,13 +223,15 @@ class VcfLineBuilder:
 
     @staticmethod
     def _confidence_intervals(record):
+        """(CIPOS, CIEND), each None when absent. A 0,0 interval (inner = outer = the position) says nothing the
+        position doesn't, so it is left out and the record stays precise (decided 2026-12-18, ticket 29)."""
         ci_pos, ci_end = record.confidence_intervals()
         for name, interval in (('CIPOS', ci_pos), ('CIEND', ci_end)):
             if interval is not None and ((interval.lower is not None and interval.lower > 0)
                                          or (interval.upper is not None and interval.upper < 0)):
                 raise RecordError('invalid_confidence_interval',
                                   f'{record.accession}: {name} {interval.vcf_values()} does not contain 0')
-        return ci_pos, ci_end
+        return tuple(None if interval is not None and interval.is_zero() else interval for interval in (ci_pos, ci_end))
 
     # --- The four representations; each returns Alleles ---
 

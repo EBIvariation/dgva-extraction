@@ -152,11 +152,27 @@ def test_missing_ci_bounds_are_written_as_dots(builder):
     assert 'IMPRECISE' in info
 
 
-def test_zero_cis_are_written_but_precise(builder):
-    record = call('essv1', 'copy_number_gain', '2', 100, 150, ci_pos=ConfidenceInterval(0, 0))
+def test_zero_cis_are_left_out_and_the_record_is_precise(builder):
+    record = call('essv1', 'copy_number_gain', '2', 100, 150, ci_pos=ConfidenceInterval(0, 0),
+                  ci_end=ConfidenceInterval(0, 0))
     info = dict(builder.build(record).info)
-    assert info['CIPOS'] == '0,0'
-    assert 'IMPRECISE' not in info
+    assert 'CIPOS' not in info and 'CIEND' not in info and 'IMPRECISE' not in info
+
+
+def test_inner_and_outer_coordinates_equal_to_the_position_give_no_interval(builder):
+    # nstd84's regions: inner = outer = start and end (GVF Start_range=61130,61130)
+    record = call('essv1', 'copy_number_gain', '2', 100, 150, inner_start=100, outer_start=100, inner_end=150,
+                  outer_end=150)
+    info = dict(builder.build(record).info)
+    assert 'CIPOS' not in info and 'CIEND' not in info and 'IMPRECISE' not in info
+
+
+def test_a_zero_ci_is_left_out_beside_an_imprecise_one(builder):
+    # estd1: CIPOS=0,0;CIEND=-33175,0 becomes CIEND only
+    record = call('essv1', 'copy_number_gain', '2', 100, 150, ci_pos=ConfidenceInterval(0, 0),
+                  ci_end=ConfidenceInterval(-30, 0))
+    info = dict(builder.build(record).info)
+    assert 'CIPOS' not in info and info['CIEND'] == '-30,0' and 'IMPRECISE' in info
 
 
 def test_ci_that_does_not_contain_zero_is_refused(builder):
