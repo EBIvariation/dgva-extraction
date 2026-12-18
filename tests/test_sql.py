@@ -96,3 +96,33 @@ def test_no_dgva_function_or_package_is_called(name):
     code = strip_comments_and_strings(sql_text(name))
     assert not re.search(r'\bdgva\.\w+\.\w+', code, re.I), 'package member called'
     assert not re.search(r'\bdgva\.\w+\s*\(', code, re.I), 'schema function called'
+
+
+# Ticket 24: a variant is extracted only through VARIANT_STUDY. VARIANT_STUDY_NEW keeps the replaced COSMIC v55 release
+# of estd192 (30,668 variants, left out), and the variants of a renamed study (estd238, now estd234) follow their
+# VARIANT_STUDY row. These queries read a variant table without VARIANT_STUDY, but return no variant: types and their
+# counts, whether an experiment has calls, or the calls with several validations (a whole-database check).
+NO_VARIANT_ROWS = {'so_terms', 'study_experiments', 'check_experiment_descriptions', 'check_multiple_validations'}
+VARIANT_TABLE = re.compile(r'^(variant\w*|allele_\w+|\w*placement\w*)$')
+
+
+def tables_read(name):
+    code = strip_comments_and_strings(sql_text(name))
+    return {table.lower() for table in re.findall(r'\b(?:FROM|JOIN)\s+dgva\.(\w+)', code, re.I)}
+
+
+@pytest.mark.parametrize('name', SQL_FILES)
+def test_no_query_reads_variant_study_new(name):
+    assert 'variant_study_new' not in tables_read(name)
+
+
+@pytest.mark.parametrize('name', sorted(set(SQL_FILES) - NO_VARIANT_ROWS))
+def test_variants_are_read_through_variant_study(name):
+    tables = tables_read(name)
+    variant_tables = {table for table in tables if VARIANT_TABLE.match(table) and not table.endswith('_cv')}
+    assert not variant_tables - {'variant_study'} or 'variant_study' in tables, sorted(variant_tables)
+
+
+def test_the_listed_exceptions_still_read_a_variant_table():
+    for name in NO_VARIANT_ROWS:
+        assert any(VARIANT_TABLE.match(table) for table in tables_read(name)), name

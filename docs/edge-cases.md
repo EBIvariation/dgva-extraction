@@ -284,7 +284,7 @@ Still not written: the `estd214`/`estd219` copy numbers and allele frequencies f
 
 | Decision | Status | Effect on the code |
 |---|---|---|
-| Sprint 3 decision 3: the 32,192 variants only in `VARIANT_STUDY_NEW` | Open; recommended: leave out | Not read, so nothing to change if the recommendation holds |
+| Sprint 3 decision 3: the 32,192 variants only in `VARIANT_STUDY_NEW` (`estd192`'s replaced COSMIC v55 release) | Left out (ticket 24, 2026-12-18) | Not read: every query that returns variants starts from `VARIANT_STUDY`, and `tests/test_sql.py` fails a query that reads `VARIANT_STUDY_NEW` or reads variants without `VARIANT_STUDY`. The same rule makes a renamed study's variants follow their `VARIANT_STUDY` row: the 425,697 calls loaded as `estd238` are read with `estd234` |
 | Sprint 3 decision 4: the 2 live `estd214` chrY regions (`esv3818028`, `esv3817941`) | Open; recommended: treat as withdrawn | **Not implemented: the reader writes them today.** Needs an exclusion list if the recommendation is taken. |
 | Ticket 10 points 1–3: VCF 4.4; `SVCLAIM` defaults to `D`; types with no VCF allele get one the file defines | Decided 2026-11-20 | Implemented; see section 1b |
 | Ticket 10 points 4–5: variants with several placements (best placement keeps the accession, `EVENT` links the records, breakends for breakpoints); key names | Decided 2026-11-20 | Implemented, unit-tested; not yet run on the database (section 5). Allele names decided the same day. |
