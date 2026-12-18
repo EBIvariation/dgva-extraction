@@ -433,7 +433,7 @@ meta-information form. A separate line names the file's own description:
   IDs (`bcftools merge --info-rules EXPERIMENT_DESCRIPTION:join` gives `D1,D2`). Under `Number=1` that record would
   break its header; under `Number=.` it is valid, as merged `VALIDATION_RESULT` values are.
 - **Only the descriptions the file uses.** The file holds the calls of one description, so it describes that one and
-  the validations its records name: 1 to 5 lines in `nstd37`, against 36 for the whole study. The study's other
+  the validations its records name: 1 to 6 lines in `nstd37`, against 36 for the whole study. The study's other
   descriptions, which explain why it is split, are in the metadata JSON (one analysis each) and the DGVa JSON.
   Describing every description in every file was tried and dropped. So was a "split by" line naming the fields
   that differ: in `nstd37` it is every field, because one of its 30 calling descriptions is a SNP array (`D10`).
@@ -479,6 +479,17 @@ script:
   the evidence type still `genotype`.
 - **Not run:** a full eva-sub-cli validation. Its other checks (assembly, samples, metadata) read the records,
   `#CHROM` and the JSON, not the meta lines. It comes with the next sample-studies run.
+
+**The final format tried (2026-12-18)** on copies of every calls VCF of `nstd37`, `nstd101` (validation
+descriptions) and `nstd102` from the sample-studies run, and `estd1` `D2` (two platforms): 2,233 files. A script
+applied the final format: INFO `EXPERIMENT_DESCRIPTION` (`Number=.`) on every call, the own description and the
+validation descriptions the records name.
+- **Description lines per file:** in `nstd37`, 1 (1,172 files), 2 (460), 3 (110), 5 (1) and 6 (1); in `nstd101`, 1
+  to 3; in `nstd102`, 1.
+- **vcf_validator 0.10.2:** all 2,233 valid.
+- **pysam:** all read, with `genotype` evidence.
+- **A merged record:** `EXPERIMENT_DESCRIPTION=D1,D3` is valid under `Number=.`. Under `Number=1` vcf_validator
+  refuses it ("does not match the meta specification Number=1").
 
 **The same fields in the three outputs** (`experiment_descriptions.py` merges them once). They used to join several
 values with `, ` or `; `, which can't be split back:
