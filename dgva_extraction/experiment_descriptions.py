@@ -4,6 +4,11 @@ DGVa experiments are merged per study when their whole description is identical:
 detection method and platforms. Each merged description gets an ID (D1, D2... for discovery, V1... for validation,
 G1... for genotyping). The calls are split into one EVA calls analysis per discovery or genotyping description and
 submitted assembly, and each validation result is written as VALIDATION_RESULT=<description ID>:<result>.
+
+Each call carries its description ID (INFO EXPERIMENT_DESCRIPTION). A calls VCF describes its own description and
+the validation descriptions its records name, one ##DGVa_experiment_description=<ID=...> line each
+(docs/vcf-representation.md, "Experiment descriptions in the calls VCF"). The metadata JSON and the DGVa JSON
+describe them with the same fields, and the three join several values with VALUE_SEPARATOR.
 """
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -15,6 +20,15 @@ DESCRIPTION_PREFIXES = {'Discovery': 'D', 'Validation': 'V', 'Genotyping': 'G'}
 DESCRIPTION_PARTS = ('method_type', 'analysis_type', 'detection_method', 'platform_name')
 # Experiment types whose calls make calls analyses (validation experiments validate calls found by others).
 CALLING_TYPES = ('Discovery', 'Genotyping')
+# Joins several values of one part (several platforms). Platform names and detection methods hold commas and
+# semicolons; no value in DGVa holds a '|'.
+VALUE_SEPARATOR = ' | '
+# The VCF header line's field for each part.
+HEADER_FIELDS = (('MethodType', 'method_type'), ('AnalysisType', 'analysis_type'),
+                 ('DetectionMethod', 'detection_method'), ('Platform', 'platform_name'))
+# The calls VCF header keys: the file's own description, and the structured line of each description of the study.
+CALLS_DESCRIPTION_KEY = 'DGVa_calls_experiment_description'
+DESCRIPTION_KEY = 'DGVa_experiment_description'
 
 
 @dataclass
@@ -29,6 +43,33 @@ class Experiment:
     @property
     def signature(self):
         return (self.experiment_type,) + tuple(tuple(sorted(self.parts[part])) for part in DESCRIPTION_PARTS)
+
+
+@dataclass
+class MergedDescription:
+    """One merged experiment description: the parts of all its experiments, and their submitter IDs."""
+    description_id: str
+    experiment_type: str
+    parts: Dict[str, List[str]]
+    submitter_ids: List[int]
+    has_calls: bool
+
+    def text(self, part):
+        """The part's values joined with VALUE_SEPARATOR; empty when DGVa has none."""
+        return VALUE_SEPARATOR.join(self.parts[part])
+
+    def header_value(self):
+        """The value of its ##DGVa_experiment_description line, in the VCF 4.4 structured form: free text quoted,
+        a part DGVa has no value for left out."""
+        fields = [f'ID={self.description_id}', f'Type={self.experiment_type}']
+        fields += [f'{label}={quote_header_text(self.text(part))}' for label, part in HEADER_FIELDS if self.parts[part]]
+        fields.append(f'SubmitterExperimentIds={quote_header_text(",".join(map(str, self.submitter_ids)))}')
+        return '<' + ','.join(fields) + '>'
+
+
+def quote_header_text(value):
+    """A meta-information value in double quotes, with '\\' and '"' escaped (VCF 4.4, section 1.4)."""
+    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
 @dataclass
@@ -74,7 +115,7 @@ class Descriptions:
                 'description_id': self.description_of[experiment.experiment_id],
                 'submitter_experiment_id': experiment.submitter_id, 'experiment_id': experiment.experiment_id,
                 'has_calls': int(experiment.has_calls),
-                **{part: '; '.join(sorted(experiment.parts[part])) for part in DESCRIPTION_PARTS},
+                **{part: VALUE_SEPARATOR.join(sorted(experiment.parts[part])) for part in DESCRIPTION_PARTS},
             }
 
     def studies(self):
@@ -92,6 +133,28 @@ class Descriptions:
                          f'with calls) in {len(per_study)} studies; {sum(len(v) for v in per_study.values())} '
                          f'merged descriptions; {several} studies with more than one.')
         return lines
+
+    def merged(self, study) -> List[MergedDescription]:
+        """The study's merged descriptions, D1, D2... then G1... then V1..."""
+        groups: Dict[str, MergedDescription] = {}
+        for experiment in sorted(self.experiments.values(), key=lambda item: (item.submitter_id, item.experiment_id)):
+            if experiment.study != study:
+                continue
+            description_id = self.description_of[experiment.experiment_id]
+            group = groups.get(description_id)
+            if group is None:
+                group = groups[description_id] = MergedDescription(
+                    description_id, experiment.experiment_type, {part: [] for part in DESCRIPTION_PARTS}, [], False)
+            group.submitter_ids.append(experiment.submitter_id)
+            group.has_calls = group.has_calls or experiment.has_calls
+            for part in DESCRIPTION_PARTS:
+                group.parts[part] = sorted(set(group.parts[part]) | experiment.parts[part])
+        return sorted(groups.values(), key=lambda group: description_sort_key(group.description_id))
+
+    def header_lines(self, study, description_ids):
+        """The (key, value) meta lines of the given descriptions of the study, in ID order."""
+        return [(DESCRIPTION_KEY, group.header_value()) for group in self.merged(study)
+                if group.description_id in description_ids]
 
     def calling_descriptions(self, study) -> List[str]:
         """The discovery and genotyping descriptions of a study that have calls: one calls analysis each per

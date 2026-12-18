@@ -80,6 +80,7 @@ long, descriptive name; no key for a value encoded elsewhere. `etc/vcf_keys.yaml
 | `HGVS`, `CYTOBAND` | INFO | ., 1 | String | no | `VARIANT_PLACEMENT_HGVS`, `VARIANT_PLACEMENT_CYTOBAND` | 4 |
 | `MUTATION_ORDER` | INFO | . | Integer | no | `VAR_PLAC_MUTATION_ORDER` (369 rows), `LINKED_VARIANT_MUTATION_ORDER`, and `LINKED_VAR_BREAKPOINT_ORDER` where it carries information (`nstd133`, `estd236`) | 4 |
 | `PLACEMENT_ALT_STATUS` | INFO | 1 | String | no | `VARIANT_PLACEMENT_ALT_STATUS` (`nstd19` only); not a repeat of the rank (point 5) | 4 |
+| `EXPERIMENT_DESCRIPTION` | INFO | . | String | no | the call's experiment description ID (`D1`, `G1`...), on every call: survives a merge of VCFs (ticket 28). One value as written; `.` lets merged records join their IDs | 5 |
 | `VALIDATION_RESULT` | INFO | . | String | no | `<experiment description ID>:<result>` (`Pass`, `Fail`, `Inconclusive`), one per validation; replaces the reserved `VALIDATED` (point 5) | 4 |
 | `SUBMITTED_SEQUENCE` | INFO | 1 | String | no | a sequence that is not an allele (gap row 89) | 4 |
 | `SUBMITTER_VARIANT_ID`, `DESCRIPTION` | INFO | 1 | String | no | `VARIANT_STUDY.SUBMITTER_VARIANT_ID`, `VARIANT_DESCRIPTION` (calls and regions) | 4 (ticket 20) |
@@ -214,7 +215,8 @@ accepts all three.
 
 Per study and submitted assembly. The calls are further split by discovery description (point 5 of the decisions:
 one calls analysis per merged experiment description, 2026-11-20); the files below are per calls analysis, with the
-description ID in their name (for example `<study>_<assembly>_<description>.calls.vcf`) when the study has several.
+description ID in their name (for example `<study>_<assembly>_<description>.calls.vcf`) when the study has several. Each
+call carries its description ID, and each calls VCF describes it ("Experiment descriptions in the calls VCF").
 
 | VCF | Records | Evidence type | EVA analysis |
 |---|---|---|---|
@@ -349,7 +351,7 @@ description (ticket 16).
 - `links`: the experiments' external IDs (`GEO:GSE16896`, `SRA:SRP044331`, `ENA:ERP000687`, `AE:E-MTAB-40`,
   `dbGaP:…`) and URLs. None is a run accession, so `runAccessions` stays empty.
 - `description`: the DGVa experiment type, description ID, submitter experiment IDs, method, analysis, detection and
-  platform, so nothing of the experiment is lost.
+  platform, so nothing of the experiment is lost. Several values are joined with ` | ` (ticket 28).
 - **`experimentType`**, from eva-sub-cli's fixed list:
 
   | DGVa method type (calling descriptions) | `experimentType` | Loses |
@@ -393,6 +395,100 @@ VCFs have no sample column: the regions, and a study's single calls VCF. eva-sub
 symlinked VCF is never matched to its metadata entry. `fileSize` and `md5` then come out empty and fail the schema
 ("must be number"). This was the sprint 3 "fileSize" failure. The VCFs are therefore hard-linked into the
 submission directory. Report it to the eva-sub-cli maintainers.
+
+## Experiment descriptions in the calls VCF (ticket 28; decided 2026-12-16)
+
+An experiment description ID alone (`D2`) doesn't say enough. Without the study's
+`<study>.experiment_descriptions.tsv`, the metadata JSON or the DGVa JSON, the reader couldn't tell:
+- what `D2` is;
+- what the `V1` of `VALIDATION_RESULT=V1:Pass` is.
+
+**Every call carries its description ID**, in INFO `EXPERIMENT_DESCRIPTION`. **A calls VCF describes its own
+description and the validation descriptions its records name**, one structured line each, in the VCF 4.4
+meta-information form. A separate line names the file's own description:
+
+```
+##INFO=<ID=EXPERIMENT_DESCRIPTION,Number=.,Type=String,Description="Experiment description of the call (D1, G1...), described by a ##DGVa_experiment_description header line">
+##DGVa_calls_experiment_description=D2
+##DGVa_experiment_description=<ID=D2,Type=Discovery,MethodType="Oligo aCGH",AnalysisType="Probe signal intensity",Platform="ISCA 44K 024614, v2",SubmitterExperimentIds="3">
+##DGVa_experiment_description=<ID=V1,Type=Validation,MethodType="FISH",AnalysisType="Manual observation",Platform="Not reported",SubmitterExperimentIds="62">
+#CHROM ...
+1  ...  ...;EXPERIMENT_DESCRIPTION=D2;VALIDATION_RESULT=V1:Pass
+```
+
+- **Why on the record: merged VCFs keep one header.** htslib's header merge (`bcf_hdr_merge`, used by `bcftools
+  merge` and `concat`; tried 2026-12-16) behaves this way:
+  - for a plain line, it keeps the first file's value. Merging `nstd37`'s `D1` and `D2` files leaves
+    `##DGVa_calls_experiment_description=D1`, `##DGVa_sample` and `##DGVa_study` of the first file only;
+  - for a structured line, it keeps the first one of each ID. Within a study the IDs differ, so the merged header
+    describes every description involved. Across studies they clash (each study has a `D1` and a `V1`): the second
+    study's lines are dropped without a warning, and its `VALIDATION_RESULT=V1:...` then reads as the first study's
+    `V1`.
+
+  So the record carries the ID. A merge within a study keeps each call's description and its definition. A merge
+  across studies still needs the study, which the record's accession (`ID` column) gives. The IDs stay unqualified
+  (`D2`, not `nstd37_D2`), as `VALIDATION_RESULT` and the metadata use them.
+- **`Number=.`, although each call has one description** (`VARIANT_CALL_EXPERIMENT` has one row per call). The same
+  variant found by two experiments is two calls, in two files. A user who merges them into one record can join the
+  IDs (`bcftools merge --info-rules EXPERIMENT_DESCRIPTION:join` gives `D1,D2`). Under `Number=1` that record would
+  break its header; under `Number=.` it is valid, as merged `VALIDATION_RESULT` values are.
+- **Only the descriptions the file uses.** The file holds the calls of one description, so it describes that one and
+  the validations its records name: 1 to 5 lines in `nstd37`, against 36 for the whole study. The study's other
+  descriptions, which explain why it is split, are in the metadata JSON (one analysis each) and the DGVa JSON.
+  Describing every description in every file was tried and dropped. So was a "split by" line naming the fields
+  that differ: in `nstd37` it is every field, because one of its 30 calling descriptions is a SNP array (`D10`).
+- **Fields:**
+  - `ID`;
+  - `Type` (Discovery, Validation, Genotyping);
+  - `MethodType`, `AnalysisType`, `DetectionMethod` and `Platform`, each left out when DGVa has none (462 of the 761
+    experiments have no detection method). `Platform="Not reported"` is kept as DGVa has it;
+  - `SubmitterExperimentIds`, the experiments merged (up to 47: `nstd102` `D3`).
+- **Several values** (several platforms in one description: `estd1` `D2`, `nstd30` `D1`, about 40 Sanger arrays in
+  `estd20` `D1`) are joined with ` | `. A comma or a semicolon won't do: 41 experiments' platforms and 49 detection
+  methods have commas, and detection methods have semicolons. No value in the database has a `|`.
+- **Quoting:** every free-text value is in double quotes, with `"` and `\` escaped by a backslash (VCF 4.4,
+  section 1.4). No value has either today. The detection methods also hold `=`, `#`, `<` and `>` (`estd205`'s
+  paragraph-long merging protocols); inside quotes these parse. Unquoted, a comma makes the file invalid for
+  vcf_validator ("Error in meta-data section"). The longest line is about 3 KB (`estd20` `D1`).
+- **Key names:** `##DGVa_experiment_description` is the structured line, the VCF convention for a described type
+  (as `##INFO=<ID=...>`). The file's own ID is `##DGVa_calls_experiment_description`, which
+  `submission_metadata.read_vcf()` reads; it skips the structured lines.
+- **The remappings files** carry the same lines, since they are written by the same code (`docs/remappings.md`).
+- **Not `##META`/`##SAMPLE` (VCF 4.4, section 1.4.8).** In the spec, `##META` declares the fields, and their allowed
+  values, that the `##SAMPLE` lines use. `##SAMPLE` describes one sample column. Neither fits:
+  - an experiment description belongs to a file (an analysis), not to a sample;
+  - the single calls VCF of a study without samples has no sample column;
+  - a validation description isn't a sample, so `##SAMPLE=<ID=V1,...>` would declare a sample `V1`.
+
+  vcf_validator 0.10.2 also rejects most `##META` lines (tried 2026-12-16). It needs the fields in the order
+  `ID,Number,Type,Values` (so it rejects the spec's own example, `Type` before `Number`). It needs a `Values` list.
+  And it refuses values with a space (`Values=[FISH, Oligo aCGH]`, any platform name). A `##META` used as the
+  description itself (`##META=<ID=D1,Type=Discovery,...>`) is invalid too. It doesn't check `##SAMPLE` values
+  against `Values`. The field-order check is worth reporting to the vcf-validator maintainers.
+- **The regions VCF** stays as it is: regions have no experiment and no `VALIDATION_RESULT`.
+- **File names** stay `<study>_<assembly>_<description>[.<sample>].calls.vcf`: short and stable, and the header
+  explains the ID.
+
+**Tried before deciding (2026-12-16)** on copies of the sample-studies outputs, with the lines added by a prototype
+script:
+- the files: 367 `nstd37` calls VCFs (all of `D6`'s per-sample files, 344 with `VALIDATION_RESULT`), 2 of `nstd101`
+  (4 validation descriptions), 2 of `nstd102` (`D3`, `D6`), and `estd1` `D2` (two platforms);
+- a copy with `"`, `\`, `<`, `>` and `#` in a value.
+- **vcf_validator 0.10.2:** all 373 valid.
+- **pysam** (eva-sub-cli reads the VCFs with it): all read, the structured lines parsed with the escapes kept, and
+  the evidence type still `genotype`.
+- **Not run:** a full eva-sub-cli validation. Its other checks (assembly, samples, metadata) read the records,
+  `#CHROM` and the JSON, not the meta lines. It comes with the next sample-studies run.
+
+**The same fields in the three outputs** (`experiment_descriptions.py` merges them once). They used to join several
+values with `, ` or `; `, which can't be split back:
+
+| Output | The description |
+|---|---|
+| calls VCF | the lines above |
+| metadata JSON, analysis `description` | "…method Oligo aCGH; analysis …; detection …; platform A \| B.": several values joined with ` \| ` |
+| DGVa JSON, `experimentDescriptions[]` | `methodTypes`, `analysisTypes`, `detectionMethods` and `platforms` arrays, an empty one left out (schema 2.0.0; it replaced a `description` string) |
+| `<study>.experiment_descriptions.tsv` | one row per experiment, several values joined with ` \| ` |
 
 ## Choices from the gap table (ticket 10, step 2)
 
@@ -666,8 +762,9 @@ day. Point 6 was checked on 2026-11-20 and decided on 2026-11-23.
    - **Validation:** `VALIDATION_RESULT=<description ID>:<result>`, one value per result (for example
      `VALIDATION_RESULT=V1:Pass,V2:Fail`).
    - **Discovery (decided 2026-11-20): one EVA calls analysis per discovery description** (the whole description,
-     platform included), per submitted assembly. The description lives in the analysis metadata, so the VCF needs no
-     discovery key. Genotyping experiments are treated the same way.
+     platform included), per submitted assembly. The description lives in the analysis metadata. Genotyping
+     experiments are treated the same way. ("The VCF needs no discovery key" was revised on 2026-12-16, ticket 28: each
+     call now carries INFO `EXPERIMENT_DESCRIPTION`, which survives a merge of VCFs.)
 
    **Calls analyses if there is one per discovery description** (counted 2026-11-20). 586 of the 761 experiments have
    calls (584 discovery, 2 genotyping; checked with one index probe per experiment, no scan), in 206 studies. Today

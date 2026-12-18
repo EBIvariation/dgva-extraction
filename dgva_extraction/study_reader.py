@@ -390,6 +390,7 @@ class StudyReader:
     def _call_fields(self, accession, row, group, info):
         """The VariantRecord fields of a call; its validations go to `info`."""
         experiment_description = self._call_experiment_description(accession, group)
+        info['EXPERIMENT_DESCRIPTION'] = experiment_description
         validations = self._validation_results(accession, group)
         if validations:
             info['VALIDATION_RESULT'] = validations

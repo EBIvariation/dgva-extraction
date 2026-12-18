@@ -72,8 +72,12 @@ def database_rows(**overrides):
         'dgva_json_variant_load_dates': [{'load_date': datetime.datetime(2010, 4, 2), 'region_or_call': 'call',
                                           'variants': 40}],
     })
-    rows['experiment_descriptions'] = [{'description_id': 'D1', 'experiment_type': 'Discovery',
-                                        'description': 'Oligo aCGH; Probe signal intensity; Log2 ratio; Agilent'}]
+    rows['experiment_descriptions'] = [{'description_id': 'D1', 'experiment_type': 'Discovery'}]
+    rows['experiment_description_method_types'] = [{'parent_id': 'D1', 'method_type': 'Oligo aCGH'}]
+    rows['experiment_description_analysis_types'] = [{'parent_id': 'D1', 'analysis_type': 'Probe signal intensity'}]
+    rows['experiment_description_detection_methods'] = []
+    rows['experiment_description_platform_names'] = [{'parent_id': 'D1', 'platform_name': 'Agilent 244K'},
+                                                      {'parent_id': 'D1', 'platform_name': 'Agilent 4x44K, v2'}]
     rows['experiment_description_members'] = [{'parent_id': 'D1', 'submitter_experiment_id': 1},
                                               {'parent_id': 'D1', 'submitter_experiment_id': 2}]
     for row in rows['dgva_json_experiments']:
@@ -100,7 +104,11 @@ def test_the_document_holds_every_row_and_validates():
     assert first['platforms'] == second['platforms'] == [
         {'platformName': 'Agilent 244K', 'externalLinks': [{'database': 'GEO', 'identifier': 'GPL1'}]}]
     assert 'urls' not in first and second['urls'] == ['https://example.org/e2']
-    assert document['experimentDescriptions'][0]['submitterExperimentIds'] == [1, 2]
+    # the same fields as the calls VCF header; several values as a list, no detection method no key
+    assert document['experimentDescriptions'] == [{
+        'experimentDescriptionId': 'D1', 'experimentType': 'Discovery', 'methodTypes': ['Oligo aCGH'],
+        'analysisTypes': ['Probe signal intensity'], 'platforms': ['Agilent 244K', 'Agilent 4x44K, v2'],
+        'submitterExperimentIds': [1, 2]}]
     assert document['samplesets'][0]['taxonomyIds'] == [9606]
     assert document['samples'][0] == {'submitterSampleId': 'NA12878', 'submitterSamplesetIds': ['1'],
                                       'externalLinks': [{'database': 'BioSD', 'identifier': 'SAMN1'}]}
@@ -175,6 +183,7 @@ def test_extra_rows_read_descriptions_side_lists_pseudo_samples_and_files_not_re
     dgva_json.validate(document)
     assert [entry['experimentDescriptionId'] for entry in document['experiments']] == ['D1', 'D2']
     assert [entry['submitterExperimentIds'] for entry in document['experimentDescriptions']] == [[1], [2]]
+    assert [entry['platforms'] for entry in document['experimentDescriptions']] == [['Agilent 244K'], ['Other']]
     assert document['pseudoSamples'] == [
         {'vcfSampleName': '1', 'sampleType': 'sampleset', 'submitterSamplesetId': '1', 'calls': 7},
         {'vcfSampleName': 'estd214_unspecified_samples', 'sampleType': 'unspecified', 'calls': 2}]
